@@ -1,0 +1,7 @@
+# CI only: publish PostgreSQL on the runner's loopback so the API test suite can
+# run natively on the runner (see the "api" job in ../workflows/ci.yml).
+# Local development deliberately keeps the database unpublished.
+services:
+  db:
+    ports:
+      - "127.0.0.1:5432:5432"
