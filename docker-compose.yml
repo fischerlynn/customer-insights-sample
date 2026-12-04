@@ -1,0 +1,210 @@
+# The application stack, plus toolchain containers behind the "tools" profile.
+#
+#   docker compose up --build --wait       run the app (db, issuer, migrate, api, web)
+#   docker compose --profile tools up -d   also start the toolchain containers
+#
+# Docker is the only thing the host needs: Python, Node and the browsers used
+# for end-to-end tests all live in containers.
+#
+# Published ports bind to 127.0.0.1 only. The app is reachable at
+# http://localhost:${WEB_PORT}, signing in through the development issuer at
+# http://localhost:${ISSUER_PORT}.
+name: customer-insights
+
+x-db-passwords: &db-passwords
+  POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?copy .env.example to .env first}
+  INSIGHTS_OWNER_PASSWORD: ${INSIGHTS_OWNER_PASSWORD:?copy .env.example to .env first}
+  INSIGHTS_API_PASSWORD: ${INSIGHTS_API_PASSWORD:?copy .env.example to .env first}
+
+# Applied to every app container: nothing writes to the image filesystem, no
+# Linux capabilities are needed (all listen on ports above 1024), and setuid
+# binaries cannot raise privileges.
+x-hardening: &hardening
+  read_only: true
+  cap_drop: [ALL]
+  security_opt: ["no-new-privileges:true"]
+
+# Settings shared by the API and the migrate job (which seeds through the same
+# pipeline code). Passwords are interpolated into URLs, so they must be
+# URL-safe; the ones in .env.example are.
+x-api-environment: &api-environment
+  DATABASE_URL: postgresql+asyncpg://insights_api:${INSIGHTS_API_PASSWORD:?copy .env.example to .env first}@db:5432/insights
+  MIGRATION_DATABASE_URL: postgresql+asyncpg://insights_owner:${INSIGHTS_OWNER_PASSWORD:?copy .env.example to .env first}@db:5432/insights
+  # Tokens say iss=http://localhost:<port> because that is the issuer the
+  # browser talks to; inside the network the keys are fetched directly.
+  OIDC_ISSUER: http://localhost:${ISSUER_PORT:-9000}
+  OIDC_JWKS_URL: http://issuer:9000/.well-known/jwks.json
+  OIDC_AUDIENCE: ${OIDC_AUDIENCE:-insights-api}
+  NARRATIVE_PROVIDER: ${NARRATIVE_PROVIDER:-stub}
+  ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
+  ANTHROPIC_MODEL: ${ANTHROPIC_MODEL:-}
+  DECISION_PROVIDER: ${DECISION_PROVIDER:-deterministic}
+  JEV_API_KEY: ${JEV_API_KEY:-}
+  JEV_BASE_URL: ${JEV_BASE_URL:-https://api.typesafe.ai}
+  JEV_MODEL: ${JEV_MODEL:-jev-latest}
+  LOG_FORMAT: json
+  LOG_LEVEL: ${LOG_LEVEL:-INFO}
+
+# api and migrate share one image; both declare the build so either can be
+# built on its own, and BuildKit's cache makes the second build a no-op.
+x-api-build: &api-build
+  build:
+    context: ./api
+  image: customer-insights-api:local
+
+services:
+  db:
+    image: postgres:17-alpine
+    environment:
+      <<: *db-passwords
+    volumes:
+      - db-data:/var/lib/postgresql/data
+      - ./db/init:/docker-entrypoint-initdb.d:ro
+    healthcheck:
+      # -h forces TCP, which the temporary server used during first-run
+      # initialisation does not listen on, so "healthy" means "really ready".
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U insights_api -d insights"]
+      interval: 3s
+      timeout: 3s
+      retries: 30
+
+  # --- application -------------------------------------------------------------
+
+  # Development-only OIDC issuer (see issuer/). Never deploy it.
+  issuer:
+    build:
+      context: ./issuer
+    image: customer-insights-issuer:local
+    <<: *hardening
+    environment:
+      ISSUER_URL: http://localhost:${ISSUER_PORT:-9000}
+      # The containerised web app, plus the Vite dev server for local work.
+      ALLOWED_WEB_ORIGINS: http://localhost:${WEB_PORT:-8090},http://localhost:5173
+      TOKEN_AUDIENCE: ${OIDC_AUDIENCE:-insights-api}
+      CLIENT_ID: ${OIDC_CLIENT_ID:-insights-web}
+    ports:
+      - "127.0.0.1:${ISSUER_PORT:-9000}:9000"
+    # Health check comes from the image (issuer/Dockerfile).
+
+  # One-shot: bring the schema to head, then load the idempotent demo data.
+  # Runs on every `up`; the API starts only if this exits 0.
+  migrate:
+    <<: [*api-build, *hardening]
+    command: ["sh", "-c", "alembic upgrade head && python -m insights_api.seed"]
+    environment:
+      <<: *api-environment
+    tmpfs:
+      - /tmp
+    restart: "no"
+    # The image's HEALTHCHECK probes the API port, which this job never opens.
+    healthcheck:
+      disable: true
+    depends_on:
+      db:
+        condition: service_healthy
+
+  api:
+    <<: [*api-build, *hardening]
+    environment:
+      <<: *api-environment
+      # Browsers reach the API through the web container's /api proxy.
+      CORS_ALLOW_ORIGINS: ""
+    tmpfs:
+      # Large multipart uploads are spooled to temporary files.
+      - /tmp:size=128m
+    ports:
+      - "127.0.0.1:${API_PORT:-8000}:8000"
+    # Health check comes from the image (api/Dockerfile).
+    depends_on:
+      db:
+        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
+      issuer:
+        condition: service_healthy
+
+  web:
+    build:
+      context: ./web
+    image: customer-insights-web:local
+    <<: *hardening
+    environment:
+      API_UPSTREAM: http://api:8000
+      OIDC_AUTHORITY: http://localhost:${ISSUER_PORT:-9000}
+      OIDC_CLIENT_ID: ${OIDC_CLIENT_ID:-insights-web}
+    tmpfs:
+      # nginx's pid file and request-body/proxy buffers (uploads up to 21 MiB).
+      - /tmp:size=128m,uid=101,gid=101
+      # The entrypoint renders the config template here at start-up.
+      - /etc/nginx/conf.d:size=1m,uid=101,gid=101
+    ports:
+      - "127.0.0.1:${WEB_PORT:-8090}:8080"
+    # Health check comes from the image (web/Dockerfile).
+    depends_on:
+      api:
+        condition: service_healthy
+
+  # --- toolchain containers (profile: tools) ---------------------------------
+
+  py:
+    profiles: ["tools"]
+    image: ghcr.io/astral-sh/uv:0.9.30-python3.13-bookworm-slim
+    init: true
+    working_dir: /workspace/api
+    command: ["sleep", "infinity"]
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      UV_PROJECT_ENVIRONMENT: /venv
+      UV_CACHE_DIR: /uv-cache
+      UV_LINK_MODE: copy
+      PYTHONDONTWRITEBYTECODE: "1"
+      RUFF_CACHE_DIR: /tmp/ruff
+      MYPY_CACHE_DIR: /tmp/mypy
+      PYTEST_ADDOPTS: "-p no:cacheprovider"
+      TEST_DATABASE_URL: postgresql+asyncpg://insights_api:${INSIGHTS_API_PASSWORD}@db:5432/insights_test
+      TEST_MIGRATION_DATABASE_URL: postgresql+asyncpg://insights_owner:${INSIGHTS_OWNER_PASSWORD}@db:5432/insights_test
+      JEV_API_KEY: ${JEV_API_KEY:-}
+      JEV_BASE_URL: ${JEV_BASE_URL:-https://api.typesafe.ai}
+      JEV_MODEL: ${JEV_MODEL:-jev-latest}
+      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
+    volumes:
+      - .:/workspace
+      - py-venv:/venv
+      - uv-cache:/uv-cache
+
+  node:
+    profiles: ["tools"]
+    image: node:24-bookworm-slim
+    init: true
+    working_dir: /workspace/web
+    command: ["sleep", "infinity"]
+    volumes:
+      - .:/workspace
+      - web-node-modules:/workspace/web/node_modules
+      - npm-cache:/root/.npm
+
+  e2e:
+    profiles: ["tools"]
+    image: mcr.microsoft.com/playwright:v1.65.2-noble
+    init: true
+    # Host networking so the browser reaches the app exactly as a person would,
+    # at http://localhost:<port>; the sign-in redirects depend on those origins.
+    network_mode: host
+    ipc: host
+    working_dir: /workspace/web
+    command: ["sleep", "infinity"]
+    environment:
+      E2E_BASE_URL: http://localhost:${WEB_PORT:-8090}
+    volumes:
+      - .:/workspace
+      - web-node-modules:/workspace/web/node_modules
+      - npm-cache:/root/.npm
+
+volumes:
+  db-data:
+  py-venv:
+  uv-cache:
+  web-node-modules:
+  npm-cache:
