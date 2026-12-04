@@ -1,0 +1,13 @@
+# Keep host artefacts out of the build: node_modules is reinstalled by `npm ci`
+# for the image's platform, and build/test output is regenerated.
+node_modules
+dist
+coverage
+test-results
+playwright-report
+blob-report
+*.tsbuildinfo
+.env
+.env.*
+Dockerfile
+.dockerignore

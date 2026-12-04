@@ -1,0 +1,26 @@
+#!/bin/sh
+# Sourced (not executed) by the nginx image's entrypoint before it renders
+# /etc/nginx/templates, so the variable exported here reaches envsubst.
+#
+# These values are pasted verbatim into nginx directives and into the JSON body
+# of /config.json. Refuse anything outside a conservative character set rather
+# than try to escape it: a stray quote or semicolon would otherwise rewrite the
+# config. Exiting here stops the container, which is the point.
+
+# Prefixed names: this runs in the entrypoint's own shell.
+check_web_env() {
+    if ! printf '%s' "$2" | grep -Eqx "$3"; then
+        echo "15-check-web-env: $1 is missing or malformed: refusing to start" >&2
+        exit 1
+    fi
+}
+
+# No path: proxy_pass must forward /api/... unchanged.
+check_web_env API_UPSTREAM "${API_UPSTREAM:-}" 'https?://[A-Za-z0-9.-]+(:[0-9]{1,5})?'
+check_web_env OIDC_AUTHORITY "${OIDC_AUTHORITY:-}" 'https?://[A-Za-z0-9.-]+(:[0-9]{1,5})?(/[A-Za-z0-9._~/-]*)?'
+check_web_env OIDC_CLIENT_ID "${OIDC_CLIENT_ID:-}" '[A-Za-z0-9._~-]{1,128}'
+
+# CSP source expressions match paths exactly, and an authority's endpoints live
+# under different paths, so connect-src gets the bare origin.
+OIDC_AUTHORITY_ORIGIN=$(printf '%s' "$OIDC_AUTHORITY" | sed -E 's#^(https?://[^/]+).*#\1#')
+export OIDC_AUTHORITY_ORIGIN

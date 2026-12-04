@@ -1,0 +1,8 @@
+{
+  "oidc": {
+    "authority": "http://localhost:9000",
+    "client_id": "insights-web",
+    "scope": "openid profile"
+  },
+  "api_base": "/api/v1"
+}

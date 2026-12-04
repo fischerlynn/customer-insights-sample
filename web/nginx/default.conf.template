@@ -1,0 +1,114 @@
+# Rendered into /etc/nginx/conf.d/default.conf at container start by the image's
+# entrypoint (envsubst, limited to the variables in NGINX_ENVSUBST_FILTER).
+# Included inside the stock http {} block.
+
+server_tokens off;
+
+gzip on;
+gzip_min_length 1024;
+gzip_types text/css application/javascript application/json image/svg+xml;
+
+# Keep a caller's request id only if it looks like one; otherwise mint our own.
+# The same id goes to the API and into the access log, so one request can be
+# followed across both.
+map $http_x_request_id $insights_request_id {
+    "~^[A-Za-z0-9._-]{1,128}$" $http_x_request_id;
+    default                    $request_id;
+}
+
+# One server-level Cache-Control instead of per-location add_header, because
+# any add_header inside a location silently drops every server-level one
+# (including the security headers below). An empty value adds no header.
+map $uri $insights_cache_control {
+    default        "no-cache";                             # index.html and SPA routes
+    "~^/assets/"   "public, max-age=31536000, immutable";  # content-hashed by Vite
+    "/config.json" "no-store";
+    "/healthz"     "no-store";
+    "~^/api/"      "";                                     # the API decides
+}
+
+# The path as requested, minus the query string: on /auth/callback the query
+# carries the authorization code, which must not reach the logs.
+map $request_uri $insights_log_path {
+    "~^(?<path_only>[^?]*)" $path_only;
+}
+
+log_format insights_json escape=json
+    '{"ts":"$time_iso8601","request_id":"$insights_request_id","method":"$request_method",'
+    '"path":"$insights_log_path","status":$status,"bytes":$body_bytes_sent,'
+    '"duration_s":$request_time,"upstream_s":"$upstream_response_time"}';
+
+server {
+    listen 8080;
+    server_name _;
+    root /usr/share/nginx/html;
+    access_log /var/log/nginx/access.log insights_json;
+
+    add_header Content-Security-Policy "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; font-src 'self'; connect-src 'self' ${OIDC_AUTHORITY_ORIGIN}; frame-src 'none'; frame-ancestors 'none'; object-src 'none'; base-uri 'self'; form-action 'self'" always;
+    add_header X-Content-Type-Options "nosniff" always;
+    add_header X-Frame-Options "DENY" always;
+    add_header Referrer-Policy "no-referrer" always;
+    add_header Permissions-Policy "camera=(), microphone=(), geolocation=(), payment=()" always;
+    add_header Cross-Origin-Opener-Policy "same-origin" always;
+    add_header Cache-Control $insights_cache_control;
+    # Every response carries the id, including ones nginx answers itself. The
+    # API echoes the same value, so its copy is hidden in /api/ to avoid a
+    # duplicate header.
+    add_header X-Request-ID $insights_request_id always;
+
+    location = /healthz {
+        access_log off;
+        default_type application/json;
+        return 200 '{"status":"ok"}';
+    }
+
+    # Runtime configuration for the SPA (shape fixed by the web contract). The
+    # values were validated by 15-check-web-env.envsh, so they are JSON-safe.
+    location = /config.json {
+        default_type application/json;
+        return 200 '{"oidc":{"authority":"${OIDC_AUTHORITY}","client_id":"${OIDC_CLIENT_ID}","scope":"openid profile"},"api_base":"/api/v1"}';
+    }
+
+    location /api/ {
+        # 20 MiB uploads plus multipart framing. The API enforces the exact
+        # limit itself; past this one nginx answers, in the API's error format.
+        client_max_body_size 21m;
+        error_page 413 = @upload_too_large;
+        # Building a profile runs the whole pipeline synchronously.
+        proxy_read_timeout 120s;
+        proxy_send_timeout 120s;
+
+        # No URI part, so the /api/... path is forwarded unchanged. The upstream
+        # name is resolved at start-up; compose starts us after the API is healthy.
+        proxy_pass ${API_UPSTREAM};
+        proxy_http_version 1.1;
+        proxy_set_header Connection "";
+        # The upstream's own name, not ours: a platform ingress that routes by
+        # Host (Azure Container Apps does) would otherwise send the request
+        # straight back to this container. The original host travels in
+        # X-Forwarded-Host below.
+        proxy_set_header Host $proxy_host;
+        proxy_ssl_server_name on;
+        proxy_set_header X-Request-ID $insights_request_id;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_set_header X-Forwarded-Host $http_host;
+        proxy_hide_header X-Request-ID;
+    }
+
+    location @upload_too_large {
+        default_type application/problem+json;
+        return 413 '{"type":"about:blank","title":"Content Too Large","status":413,"detail":"The upload exceeds the size limit.","instance":"$insights_log_path","request_id":"$insights_request_id"}';
+    }
+
+    # A missing hashed asset is a 404, never index.html served as JavaScript.
+    location /assets/ {
+        try_files $uri =404;
+    }
+
+    # SPA fallback: client-side routes such as /auth/callback get index.html.
+    location / {
+        try_files $uri /index.html;
+    }
+}
