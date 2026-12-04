@@ -337,7 +337,7 @@ Run locally, in containers, on a freshly created database:
 
 | What | Result |
 |---|---|
-| `docker compose up --build --wait` from `.env.example` on an empty database | All services healthy; migration and seed exit 0 |
+| The "Run it" steps from a fresh `git clone`, on an empty database | All services healthy; migration and seed exit 0 |
 | API: `ruff check`, `ruff format --check`, `mypy src` (strict) | Clean |
 | API: `pytest` | 181 passed (includes one live call to Jev, which needs a key; without one it is skipped) |
 | Development issuer: `ruff`, `mypy`, `pytest` | Clean; 26 passed |
