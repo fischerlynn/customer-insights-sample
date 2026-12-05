@@ -1,6 +1,7 @@
 import { Link, useParams } from "react-router";
 import { useIsAdmin, useProfile } from "../api/hooks";
 import type { Cohort, ProfileDetail, ProfileWindows } from "../api/types";
+import { BuildTimeline } from "../components/BuildTimeline";
 import { CiteButton } from "../components/CiteButton";
 import { useEvidenceFocus, useEvidenceIndex, type EvidenceIndex } from "../components/evidence";
 import { EvidenceList } from "../components/EvidenceList";
@@ -110,6 +111,7 @@ function ProfileBody({ profile }: { profile: ProfileDetail }) {
         </p>
         <EvidenceList evidence={profile.evidence} numbers={index.numbers} activeId={activeId} />
       </section>
+      {profile.build_id ? <BuildTimeline buildId={profile.build_id} /> : null}
     </>
   );
 }

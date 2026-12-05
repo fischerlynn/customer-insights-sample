@@ -42,6 +42,10 @@ x-api-environment: &api-environment
   JEV_API_KEY: ${JEV_API_KEY:-}
   JEV_BASE_URL: ${JEV_BASE_URL:-https://api.typesafe.ai}
   JEV_MODEL: ${JEV_MODEL:-jev-latest}
+  # Decision-model calls per workspace per UTC day; 0 means unlimited.
+  DECISION_DAILY_CALL_LIMIT: ${DECISION_DAILY_CALL_LIMIT:-200}
+  # Reported by /healthz and /me (a commit or image tag in a real deployment).
+  BUILD_COMMIT: ${BUILD_COMMIT:-local}
   LOG_FORMAT: json
   LOG_LEVEL: ${LOG_LEVEL:-INFO}
 
@@ -133,6 +137,9 @@ services:
       API_UPSTREAM: http://api:8000
       OIDC_AUTHORITY: http://localhost:${ISSUER_PORT:-9000}
       OIDC_CLIENT_ID: ${OIDC_CLIENT_ID:-insights-web}
+      BUILD_COMMIT: ${BUILD_COMMIT:-local}
+      # on: show the guided tour panel; off: hide it.
+      DEMO_GUIDE: ${DEMO_GUIDE:-on}
     tmpfs:
       # nginx's pid file and request-body/proxy buffers (uploads up to 21 MiB).
       - /tmp:size=128m,uid=101,gid=101

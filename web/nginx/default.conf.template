@@ -66,7 +66,7 @@ server {
     # values were validated by 15-check-web-env.envsh, so they are JSON-safe.
     location = /config.json {
         default_type application/json;
-        return 200 '{"oidc":{"authority":"${OIDC_AUTHORITY}","client_id":"${OIDC_CLIENT_ID}","scope":"openid profile"},"api_base":"/api/v1"}';
+        return 200 '{"oidc":{"authority":"${OIDC_AUTHORITY}","client_id":"${OIDC_CLIENT_ID}","scope":"openid profile"},"api_base":"/api/v1","build":"${BUILD_COMMIT}","demo_guide":${DEMO_GUIDE_JSON}}';
     }
 
     location /api/ {
@@ -87,6 +87,28 @@ server {
         # Host (Azure Container Apps does) would otherwise send the request
         # straight back to this container. The original host travels in
         # X-Forwarded-Host below.
+        proxy_set_header Host $proxy_host;
+        proxy_ssl_server_name on;
+        proxy_set_header X-Request-ID $insights_request_id;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_set_header X-Forwarded-Host $http_host;
+        proxy_hide_header X-Request-ID;
+    }
+
+    # A build's live stage stream (server-sent events): same proxying as /api/,
+    # but every event is passed on as soon as it arrives, and the stream may stay
+    # open longer than an ordinary request.
+    location ~ ^/api/v1/builds/[^/]+/events$ {
+        proxy_buffering off;
+        proxy_cache off;
+        proxy_read_timeout 300s;
+        proxy_send_timeout 120s;
+
+        proxy_pass ${API_UPSTREAM};
+        proxy_http_version 1.1;
+        proxy_set_header Connection "";
         proxy_set_header Host $proxy_host;
         proxy_ssl_server_name on;
         proxy_set_header X-Request-ID $insights_request_id;

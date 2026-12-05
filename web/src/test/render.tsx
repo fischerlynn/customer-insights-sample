@@ -4,16 +4,27 @@ import type { ReactElement } from "react";
 import { MemoryRouter, useLocation } from "react-router";
 import { vi } from "vitest";
 import { ApiProvider } from "../api/ApiContext";
-import type { Api } from "../api/client";
+import type { Api, ApiHttp } from "../api/client";
 import { AppRoutes } from "../App";
 import { AuthProvider } from "../auth/AuthContext";
 import type { AuthClient, SessionUser } from "../auth/oidc";
 
 const unexpected = (name: string) => () => Promise.reject(new Error(`Unexpected API call: ${name}`));
 
+/** Raw HTTP access whose every method fails unless the test supplies it. */
+export function makeHttp(overrides: Partial<ApiHttp> = {}): ApiHttp {
+  return {
+    getJson: vi.fn(unexpected("http.getJson")),
+    postJson: vi.fn(unexpected("http.postJson")),
+    fetchRaw: vi.fn(unexpected("http.fetchRaw")),
+    ...overrides,
+  };
+}
+
 /** An Api whose every method fails unless the test supplies it. */
 export function makeApi(overrides: Partial<Api> = {}): Api {
   return {
+    http: makeHttp(),
     me: vi.fn(unexpected("me")),
     listDatasets: vi.fn(unexpected("listDatasets")),
     uploadDataset: vi.fn(unexpected("uploadDataset")),

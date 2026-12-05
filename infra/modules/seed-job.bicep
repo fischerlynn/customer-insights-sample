@@ -56,6 +56,13 @@ param jevKeyUri string
 @maxValue(7200)
 param replicaTimeoutSeconds int
 
+@description('Decision-model calls each workspace may make per UTC day. 0 means unlimited.')
+@minValue(0)
+param decisionDailyCallLimit int
+
+@description('Build identifier reported by /healthz and /me: the API image tag.')
+param buildCommit string
+
 @description('CPU and memory of the job replica.')
 param resources containerResources
 
@@ -92,6 +99,8 @@ var baseEnv = [
   { name: 'JEV_BASE_URL', value: providers.jevBaseUrl }
   { name: 'JEV_MODEL', value: providers.jevModel }
   { name: 'LOG_FORMAT', value: 'json' }
+  { name: 'DECISION_DAILY_CALL_LIMIT', value: string(decisionDailyCallLimit) }
+  { name: 'BUILD_COMMIT', value: buildCommit }
 ]
 
 var containerEnv = concat(

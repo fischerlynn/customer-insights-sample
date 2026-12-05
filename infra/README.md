@@ -6,7 +6,9 @@
 > real faults; [What the first deployment found](#what-the-first-deployment-found) lists them,
 > [What the deployment verified](#what-the-deployment-verified) says what now rests on
 > evidence, and [What remains unverified](#what-remains-unverified) says what does not. One
-> run of one small configuration is not a production track record.
+> run of one small configuration is not a production track record. That run was of the
+> previous version; the changes since (see [Settings added in this version](#settings-added-in-this-version))
+> have been compiled and linted, not deployed.
 
 This folder describes how the sample runs on Azure Container Apps with managed identities
 and Azure Database for PostgreSQL flexible server. By default a deployment points at a real
@@ -157,6 +159,27 @@ stranger can lock a demo account for a few minutes at a time by guessing passwor
 AcrPush and no data-plane rights to any person: pushing images and reading secrets are
 separate, deliberate grants. The registry has no admin user. The vault has purge protection.
 
+## Settings added in this version
+
+| Parameter or setting | Where it goes | Notes |
+|---|---|---|
+| `decisionDailyCallLimit` (int, default `200`, minimum `0`) | `DECISION_DAILY_CALL_LIMIT` on the API app, the migration job and the seed job | Decision-model calls each workspace may make per UTC day, enforced only when `decisionProvider = 'jev'`. `0` means unlimited. Usage is counted from the audit log, so resetting a workspace does not clear it. |
+| `demoGuide` (bool, default `false`) | `DEMO_GUIDE` (`on` or `off`) on the web app | Shows the guided tour panel. `main.bicepparam` sets it to `true`, because that file describes the hosted demo; leave it `false` anywhere else. |
+| `BUILD_COMMIT` (not a parameter) | API app and both jobs: `apiImageTag`. Web app: `webImageTag` | The build stamp shown by `/healthz`, `/api/v1/me` and the web footer. The web container refuses to start unless it matches `[A-Za-z0-9._-]{1,40}`, so `webImageTag` is now limited to 40 characters. Tag images with the commit id to make the stamp meaningful. |
+
+The web app's nginx proxies the build event stream (`/api/v1/builds/{id}/events`) with
+buffering off and a 300 s read timeout. Container Apps ingress was not tested with it; see
+[What remains unverified](#what-remains-unverified).
+
+**Migration `0002_build_record` must run before the new API image serves traffic.** The new
+API reads and writes the `builds` and `build_stages` tables and `profiles.build_id`, which
+the old schema does not have. The template moves the API app and the migration job to
+`apiImageTag` in the same deployment, so run the migration first: point only the migration
+job at the new image (for example `az containerapp job update --image ...` on the job),
+start it and check that it succeeded, then deploy the template with the new tags. The
+migration only adds two tables and a nullable column, so the API still on the previous
+image keeps working against the new schema in the meantime.
+
 ## Deployment order
 
 These are the steps for a deployment against a real identity provider. The hosted demo
@@ -186,7 +209,8 @@ been run.
    identity names and principal ids from the deployment outputs. Usage is in the file header.
 4. **Phase 2: workloads.** Deploy again with `deployApps = true` and the image tags.
 5. **Migrate.** `az containerapp job start -g <rg> -n <migrationJobName>`, then check the
-   execution logs. Repeat for each release that has migrations, before or with the new API image.
+   execution logs. Repeat for each release that has migrations, before the new API image
+   serves traffic (see `0002_build_record` above).
 6. **Sign-in.** Add `<webUrl>/auth/callback` as the SPA redirect URI (and `<webUrl>` as a
    post-logout redirect URI) in the identity provider, then open `webUrl`.
 
@@ -232,6 +256,25 @@ derives from the resource group.
    was run against a local database first. It destroys every tenant's data, which is the
    point on a demo and never appropriate anywhere else. The Playwright suite passed again
    afterwards (9 passed).
+
+### Resetting demo data
+
+There are now two ways, from least to most destructive:
+
+1. **One workspace, from the app.** An admin of a seeded demo workspace opens
+   **Workspace**, resets it (typing its short name) and restores the demo data. Only that
+   tenant's datasets, profiles and builds are deleted and re-seeded; its audit log is kept
+   and records both actions, and the day's decision-call count is unchanged. No Azure access
+   is needed. With `decisionProvider = 'jev'`, the restore makes decision calls; they are
+   recorded and count towards the day's total, but the restore itself is not refused by the
+   allowance.
+2. **Every tenant, from the jobs** (as in step 8 above). Run the migration job once with
+   its arguments overridden for that execution only: downgrade to base, upgrade to head,
+   then create the demo tenants. Then start the seed job and restart the API revision. This
+   destroys every tenant's data and audit log; use it only on a demo, and try the
+   downgrade-and-upgrade round trip on a local database first.
+
+Neither has been run on Azure for this version.
 
 Tear it down by deleting the resource group. The vault is purge-protected, so its name
 stays reserved while soft-deleted: a later deployment needs a different resource group or
@@ -313,6 +356,12 @@ Subscription and platform limits met on the way (not template faults):
 
 ## What remains unverified
 
+- **This version on Azure.** Everything under [What the deployment verified](#what-the-deployment-verified)
+  was observed on the previous version. This version (migration `0002_build_record`,
+  `decisionDailyCallLimit`, `demoGuide`, `BUILD_COMMIT`) has only been compiled and linted
+  here. In particular the live build stream through Container Apps ingress and the web
+  app's nginx (ingress timeouts and buffering), the migration order above, and both reset
+  procedures have not been run on Azure.
 - **The default path with an external identity provider.** The demo used this repository's
   sign-in service. `oidcIssuer`, `oidcClientId` and the redirect URI step have not been
   exercised against a real provider.

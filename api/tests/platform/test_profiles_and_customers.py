@@ -29,6 +29,7 @@ PROFILE_DETAIL_FIELDS = PROFILE_SUMMARY_FIELDS | {
     "promising",
     "narrative",
     "evidence",
+    "build_id",
 }
 CUSTOMER_SUMMARY_FIELDS = {
     "customer_ref",

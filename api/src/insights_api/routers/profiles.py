@@ -31,6 +31,8 @@ async def create_profile(
         body.dataset_id,
         provider=state.narrative_provider,
         decision_model=state.decision_model,
+        build_id=body.build_id,
+        decision_daily_limit=state.settings.decision_daily_call_limit,
     )
 
 

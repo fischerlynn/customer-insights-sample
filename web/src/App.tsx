@@ -7,7 +7,7 @@ import { AuthProvider, useAuth } from "./auth/AuthContext";
 import { RequireAdmin, RequireAuth } from "./auth/guards";
 import { CALLBACK_PATH, type AuthClient } from "./auth/oidc";
 import { AppShell } from "./components/AppShell";
-import type { AppConfig } from "./config";
+import { AppConfigProvider, type AppConfig } from "./config";
 import { AuditPage } from "./pages/AuditPage";
 import { AuthCallbackPage } from "./pages/AuthCallbackPage";
 import { CustomerDetailPage } from "./pages/CustomerDetailPage";
@@ -16,6 +16,8 @@ import { HomePage } from "./pages/HomePage";
 import { NotFoundPage } from "./pages/NotFoundPage";
 import { ProfileDetailPage } from "./pages/ProfileDetailPage";
 import { ProfilesPage } from "./pages/ProfilesPage";
+import { SamplesPage } from "./pages/SamplesPage";
+import { WorkspacePage } from "./pages/WorkspacePage";
 import { createQueryClient } from "./queryClient";
 
 export function AppRoutes() {
@@ -34,11 +36,20 @@ export function AppRoutes() {
         <Route path="/profiles/:id" element={<ProfileDetailPage />} />
         <Route path="/customers" element={<CustomersPage />} />
         <Route path="/customers/:ref" element={<CustomerDetailPage />} />
+        <Route path="/samples" element={<SamplesPage />} />
         <Route
           path="/admin/audit"
           element={
             <RequireAdmin>
               <AuditPage />
+            </RequireAdmin>
+          }
+        />
+        <Route
+          path="/admin/workspace"
+          element={
+            <RequireAdmin>
+              <WorkspacePage />
             </RequireAdmin>
           }
         />
@@ -60,14 +71,16 @@ function HttpApiProvider({ baseUrl, children }: { baseUrl: string; children: Rea
 export function App({ config, authClient }: { config: AppConfig; authClient: AuthClient }) {
   const [queryClient] = useState(createQueryClient);
   return (
-    <QueryClientProvider client={queryClient}>
-      <AuthProvider client={authClient}>
-        <HttpApiProvider baseUrl={config.api_base}>
-          <BrowserRouter>
-            <AppRoutes />
-          </BrowserRouter>
-        </HttpApiProvider>
-      </AuthProvider>
-    </QueryClientProvider>
+    <AppConfigProvider value={config}>
+      <QueryClientProvider client={queryClient}>
+        <AuthProvider client={authClient}>
+          <HttpApiProvider baseUrl={config.api_base}>
+            <BrowserRouter>
+              <AppRoutes />
+            </BrowserRouter>
+          </HttpApiProvider>
+        </AuthProvider>
+      </QueryClientProvider>
+    </AppConfigProvider>
   );
 }

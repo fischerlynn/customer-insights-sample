@@ -64,6 +64,13 @@ param maxReplicas int
 @maxValue(1000)
 param concurrentRequestsPerReplica int
 
+@description('Decision-model calls each workspace may make per UTC day. 0 means unlimited.')
+@minValue(0)
+param decisionDailyCallLimit int
+
+@description('Build identifier reported by /healthz and /me: the API image tag.')
+param buildCommit string
+
 @description('CPU and memory of one replica.')
 param resources containerResources
 
@@ -104,6 +111,8 @@ var baseEnv = [
   { name: 'JEV_MODEL', value: providers.jevModel }
   { name: 'LOG_FORMAT', value: 'json' }
   { name: 'LOG_LEVEL', value: 'INFO' }
+  { name: 'DECISION_DAILY_CALL_LIMIT', value: string(decisionDailyCallLimit) }
+  { name: 'BUILD_COMMIT', value: buildCommit }
 ]
 
 var optionalEnv = concat(

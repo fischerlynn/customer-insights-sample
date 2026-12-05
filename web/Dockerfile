@@ -17,10 +17,12 @@ RUN rm -f /etc/nginx/conf.d/default.conf
 USER 101
 # Rendered by the image's entrypoint (envsubst) into /etc/nginx/conf.d at start-up.
 # The filter keeps envsubst away from nginx's own $variables.
-ENV NGINX_ENVSUBST_FILTER="^(API_UPSTREAM|OIDC_AUTHORITY|OIDC_CLIENT_ID|OIDC_AUTHORITY_ORIGIN)$" \
+ENV NGINX_ENVSUBST_FILTER="^(API_UPSTREAM|OIDC_AUTHORITY|OIDC_CLIENT_ID|OIDC_AUTHORITY_ORIGIN|BUILD_COMMIT|DEMO_GUIDE_JSON)$" \
     API_UPSTREAM=http://api:8000 \
     OIDC_AUTHORITY=http://localhost:9000 \
-    OIDC_CLIENT_ID=insights-web
+    OIDC_CLIENT_ID=insights-web \
+    BUILD_COMMIT=local \
+    DEMO_GUIDE=off
 COPY nginx/default.conf.template /etc/nginx/templates/default.conf.template
 # Sourced by the entrypoint before the templates are rendered.
 COPY --chmod=0755 nginx/15-check-web-env.envsh /docker-entrypoint.d/15-check-web-env.envsh

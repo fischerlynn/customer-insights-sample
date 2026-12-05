@@ -149,6 +149,8 @@ export interface ProfileDetail extends ProfileSummary {
   promising: Promising;
   narrative: Narrative;
   evidence: Evidence[];
+  /** The build that produced this profile, when it was built with a build record. */
+  build_id: string | null;
 }
 
 export type Segment = "valuable" | "promising";
@@ -196,6 +198,8 @@ export interface Me {
   email: string;
   roles: string[];
   tenant: { id: string; name: string; slug: string };
+  /** The API's deployed build (BUILD_COMMIT). */
+  build: string;
 }
 
 export interface ItemList<T> {

@@ -2,6 +2,9 @@ import type { ReactNode } from "react";
 import { NavLink, Outlet } from "react-router";
 import { useIsAdmin, useMe } from "../api/hooks";
 import { useAuth } from "../auth/AuthContext";
+import { useAppConfig } from "../config";
+import { BuildStamp } from "./BuildStamp";
+import { GuidePanel } from "./GuidePanel";
 import { TierLegend } from "./TierLegend";
 
 function roleLabel(roles: readonly string[]): string {
@@ -45,6 +48,8 @@ function SessionBar() {
       <nav className="mainnav" aria-label="Main">
         <NavLink to="/profiles">Profiles</NavLink>
         <NavLink to="/customers">Customers</NavLink>
+        <NavLink to="/samples">Try it</NavLink>
+        {isAdmin ? <NavLink to="/admin/workspace">Workspace</NavLink> : null}
         {isAdmin ? <NavLink to="/admin/audit">Audit log</NavLink> : null}
       </nav>
       <div className="session">
@@ -83,6 +88,7 @@ function SessionBar() {
 }
 
 export function AppShell() {
+  const config = useAppConfig();
   return (
     <>
       <a className="skip-link" href="#main">
@@ -91,11 +97,13 @@ export function AppShell() {
       <Masthead>
         <SessionBar />
       </Masthead>
+      {config?.demo_guide ? <GuidePanel /> : null}
       <main id="main" className="page" tabIndex={-1}>
         <Outlet />
       </main>
       <footer className="footer">
         <TierLegend />
+        <BuildStamp />
       </footer>
     </>
   );

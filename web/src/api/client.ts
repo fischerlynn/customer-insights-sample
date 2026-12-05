@@ -43,7 +43,19 @@ export class ApiError extends Error {
   }
 }
 
+/**
+ * Authorised HTTP access for the feature API modules (builds, workspace, samples,
+ * exports): same base URL, bearer token, problem parsing and 401 handling as `Api`.
+ */
+export interface ApiHttp {
+  getJson<T>(path: string): Promise<T>;
+  postJson<T>(path: string, body?: unknown): Promise<T>;
+  /** A 2xx response whose body the caller reads itself (CSV files, event streams). */
+  fetchRaw(path: string, init?: RequestInit): Promise<Response>;
+}
+
 export interface Api {
+  http: ApiHttp;
   me(): Promise<Me>;
   listDatasets(): Promise<ItemList<Dataset>>;
   uploadDataset(file: File, name: string): Promise<Dataset>;
@@ -122,9 +134,9 @@ export function createHttpApi({ baseUrl, getToken, onUnauthorized, fetchFn }: Ht
   const doFetch = fetchFn ?? ((input, init) => fetch(input, init));
   const base = baseUrl.replace(/\/+$/, "");
 
-  async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
+  async function fetchRaw(path: string, init: RequestInit = {}): Promise<Response> {
     const headers = new Headers(init.headers);
-    headers.set("Accept", "application/json, application/problem+json");
+    if (!headers.has("Accept")) headers.set("Accept", "application/json, application/problem+json");
     const token = getToken();
     if (token) headers.set("Authorization", `Bearer ${token}`);
 
@@ -143,6 +155,11 @@ export function createHttpApi({ baseUrl, getToken, onUnauthorized, fetchFn }: Ht
       if (error.status === 401) onUnauthorized();
       throw error;
     }
+    return response;
+  }
+
+  async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
+    const response = await fetchRaw(path, init);
     return (await response.json()) as T;
   }
 
@@ -155,6 +172,7 @@ export function createHttpApi({ baseUrl, getToken, onUnauthorized, fetchFn }: Ht
   }
 
   return {
+    http: { getJson: request, postJson, fetchRaw },
     me: () => request("/me"),
     listDatasets: () => request("/datasets"),
     uploadDataset: (file, name) => {

@@ -1,44 +1,20 @@
-import { Link, useNavigate } from "react-router";
-import { useBuildProfile, useDatasets, useIsAdmin, useProfiles } from "../api/hooks";
+import { useState } from "react";
+import { Link } from "react-router";
+import { useDatasets, useIsAdmin, useProfiles } from "../api/hooks";
 import type { Dataset, ProfileSummary } from "../api/types";
+import { BuildButton } from "../components/BuildButton";
+import { DatasetExportLink } from "../components/DatasetExportLink";
 import { GateReportView } from "../components/GateReportView";
+import { LiveBuildPanel } from "../components/LiveBuildPanel";
 import { Empty, ErrorView, Loading } from "../components/States";
 import { StatusPill } from "../components/StatusPill";
 import { TierBadge } from "../components/TierBadge";
 import { UploadForm } from "../components/UploadForm";
 import { formatCount, formatDate, formatDateTime, formatPeriod } from "../format";
 
-function BuildButton({ dataset }: { dataset: Dataset }) {
-  const build = useBuildProfile();
-  const navigate = useNavigate();
-  return (
-    <div className="build">
-      <button
-        type="button"
-        className="button"
-        disabled={build.isPending}
-        aria-describedby={build.isError ? `build-error-${dataset.id}` : undefined}
-        onClick={() => {
-          build.mutate(dataset.id, {
-            onSuccess: (profile) => {
-              void navigate(`/profiles/${profile.id}`);
-            },
-          });
-        }}
-      >
-        {build.isPending ? "Building…" : "Build profile"}
-      </button>
-      {build.isError ? (
-        <div id={`build-error-${dataset.id}`}>
-          <ErrorView error={build.error} context="The profile could not be built" />
-        </div>
-      ) : null}
-    </div>
-  );
-}
-
-function DatasetRow({ dataset }: { dataset: Dataset }) {
+function DatasetRow({ dataset, isAdmin }: { dataset: Dataset; isAdmin: boolean }) {
   const report = dataset.gate_report;
+  const [buildId, setBuildId] = useState<string | null>(null);
   return (
     <tr data-status={dataset.status} data-testid={`dataset-${dataset.status}`}>
       <th scope="row">
@@ -65,7 +41,15 @@ function DatasetRow({ dataset }: { dataset: Dataset }) {
           <GateReportView report={report} />
         )}
       </td>
-      <td>{dataset.status === "accepted" ? <BuildButton dataset={dataset} /> : null}</td>
+      <td>
+        {dataset.status === "accepted" ? (
+          <>
+            <BuildButton dataset={dataset} onBuildStarted={setBuildId} />
+            <LiveBuildPanel dataset={dataset} buildId={buildId} />
+          </>
+        ) : null}
+        {isAdmin ? <DatasetExportLink dataset={dataset} /> : null}
+      </td>
     </tr>
   );
 }
@@ -113,7 +97,7 @@ function DatasetsSection({ isAdmin }: { isAdmin: boolean }) {
             </thead>
             <tbody>
               {datasets.data.items.map((dataset) => (
-                <DatasetRow key={dataset.id} dataset={dataset} />
+                <DatasetRow key={dataset.id} dataset={dataset} isAdmin={isAdmin} />
               ))}
             </tbody>
           </table>

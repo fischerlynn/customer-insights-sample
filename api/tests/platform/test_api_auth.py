@@ -12,6 +12,8 @@ import pytest
 from cryptography.hazmat.primitives.asymmetric import rsa
 from support import KID, ORCHARD_ID, TokenFactory, assert_problem
 
+from insights_api.config import BuildSettings
+
 
 def _b64(data: dict[str, object]) -> str:
     return base64.urlsafe_b64encode(json.dumps(data).encode()).rstrip(b"=").decode()
@@ -30,6 +32,7 @@ async def test_valid_token(api: httpx.AsyncClient, tokens: TokenFactory) -> None
         "email": "orchard-analyst@demo.example",
         "roles": ["analyst"],
         "tenant": {"id": str(ORCHARD_ID), "name": "Orchard Demo Retail", "slug": "orchard"},
+        "build": BuildSettings().build_commit,
     }
 
 

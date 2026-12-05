@@ -139,6 +139,8 @@ class Profile(Base):
     promising: Mapped[dict[str, Any]] = mapped_column(JSONB)
     narrative: Mapped[dict[str, Any]] = mapped_column(JSONB)
     params: Mapped[dict[str, Any]] = mapped_column(JSONB)
+    # The build that produced this profile; no foreign key, the record may be gone.
+    build_id: Mapped[UUID | None] = mapped_column(default=None)
 
 
 class Evidence(Base):
@@ -182,6 +184,52 @@ class ProfileCustomer(Base):
     promising_score: Mapped[float | None] = mapped_column(Float)
     matched_trait_keys: Mapped[list[str]] = mapped_column(ARRAY(Text))
     features: Mapped[dict[str, Any]] = mapped_column(JSONB)
+
+
+class Build(Base):
+    """One profile build. Its stages are stored as they complete, so it can be followed live."""
+
+    __tablename__ = "builds"
+    __table_args__ = (
+        ForeignKeyConstraint(
+            ["tenant_id", "dataset_id"], ["datasets.tenant_id", "datasets.id"], ondelete="CASCADE"
+        ),
+        CheckConstraint("status IN ('running', 'succeeded', 'failed')", name="status"),
+        Index("ix_builds_tenant_id_started_at", "tenant_id", "started_at"),
+    )
+
+    tenant_id: Mapped[UUID] = _tenant_fk()
+    id: Mapped[UUID] = mapped_column(primary_key=True)
+    dataset_id: Mapped[UUID]
+    profile_id: Mapped[UUID | None]
+    status: Mapped[str] = mapped_column(Text)
+    started_at: Mapped[datetime] = mapped_column(Timestamp)
+    finished_at: Mapped[datetime | None] = mapped_column(Timestamp)
+    started_by: Mapped[str] = mapped_column(Text)
+    error: Mapped[str | None] = mapped_column(Text)
+    decision_calls: Mapped[int] = mapped_column(Integer, server_default=text("0"), default=0)
+
+
+class BuildStage(Base):
+    """Append-only: the runtime role may INSERT and SELECT stages, never UPDATE them."""
+
+    __tablename__ = "build_stages"
+    __table_args__ = (
+        ForeignKeyConstraint(
+            ["tenant_id", "build_id"], ["builds.tenant_id", "builds.id"], ondelete="CASCADE"
+        ),
+        CheckConstraint("status IN ('ok', 'failed', 'skipped')", name="status"),
+    )
+
+    tenant_id: Mapped[UUID] = _tenant_fk()
+    build_id: Mapped[UUID] = mapped_column(primary_key=True)
+    seq: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=False)
+    at: Mapped[datetime] = mapped_column(Timestamp)
+    stage: Mapped[str] = mapped_column(Text)
+    status: Mapped[str] = mapped_column(Text)
+    summary: Mapped[str] = mapped_column(Text)
+    counts: Mapped[dict[str, Any]] = mapped_column(JSONB)
+    detail: Mapped[dict[str, Any]] = mapped_column(JSONB)
 
 
 class AuditEntry(Base):

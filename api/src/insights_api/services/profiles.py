@@ -9,6 +9,10 @@ while slow work happens:
 3. write the profile, its evidence, scored customers and an audit entry
    under a second tenant transaction.
 
+Every build is recorded (``services.builds``): the build row is committed
+before phase 1, and each stage is appended in its own short transaction as
+soon as its result exists, so the build can be followed live.
+
 The evidence ids are assigned before phase 2, so the narrative is validated
 against exactly the records that phase 3 stores for this tenant and profile.
 """
@@ -49,7 +53,14 @@ from insights_api.errors import ConflictError, NotFoundError
 from insights_api.models import Dataset, Evidence, Profile, ProfileCustomer, Transaction
 from insights_api.narrative import write_validated_narrative
 from insights_api.schemas import NarrativeOut, ProfileDetailOut, ProfileSummaryOut
-from insights_api.services import audit
+from insights_api.services import audit, decision_budget
+from insights_api.services.builds import (
+    BuildRecorder,
+    CountingDecisionModel,
+    gate_counts,
+    narrative_stage,
+    start_build,
+)
 from insights_api.services.datasets import get_dataset_row
 from insights_api.services.evidence import (
     evidence_list,
@@ -183,6 +194,7 @@ def _profile_row(
     ids: Mapping[str, UUID],
     narrative: ValidatedNarrative,
     params: ProfileParams,
+    build_id: UUID | None = None,
 ) -> Profile:
     promising = dataclasses.asdict(result.promising)
     promising["method"] = result.promising.method.value
@@ -210,6 +222,7 @@ def _profile_row(
         promising={"evidence_id": str(ids[result.promising.evidence_key]), **promising},
         narrative=_narrative_json(narrative),
         params=dataclasses.asdict(params),
+        build_id=build_id,
     )
 
 
@@ -242,25 +255,82 @@ async def build_and_store(
     provider: NarrativeProvider,
     decision_model: DecisionModel,
     params: ProfileParams | None = None,
+    build_id: UUID | None = None,
+    decision_daily_limit: int = 0,
 ) -> ProfileDetailOut:
-    params = params or ProfileParams()
-    tenant_id = principal.tenant_id
-    dataset, rows = await _load_rows(database, tenant_id, dataset_id)
+    """Build, validate and store a profile, recording the build stage by stage.
 
+    ``build_id`` is the client's id for the build (so it can follow the build
+    before posting); a new one is generated when it is not given.
+    ``decision_daily_limit`` is the tenant's daily allowance of decision-model
+    calls (0 means unlimited); it applies only to a decision-tier model.
+    """
+    recorder = await start_build(database, principal, dataset_id, build_id or uuid.uuid4())
+    counting = CountingDecisionModel(decision_model)
+    try:
+        return await _run_build(
+            database,
+            principal,
+            dataset_id,
+            recorder,
+            provider=provider,
+            decision_model=counting,
+            params=params or ProfileParams(),
+            decision_daily_limit=decision_daily_limit,
+        )
+    except BaseException as exc:
+        with anyio.CancelScope(shield=True):
+            await recorder.fail(exc, counting.calls)
+        raise
+
+
+async def _run_build(
+    database: Database,
+    principal: Principal,
+    dataset_id: UUID,
+    recorder: BuildRecorder,
+    *,
+    provider: NarrativeProvider,
+    decision_model: CountingDecisionModel,
+    params: ProfileParams,
+    decision_daily_limit: int,
+) -> ProfileDetailOut:
+    tenant_id = principal.tenant_id
+    recorder.current = "dataset"
+    dataset, rows = await _load_rows(database, tenant_id, dataset_id)
+    await _record_dataset(recorder, dataset, rows)
+
+    recorder.current = "features"
     result = await anyio.to_thread.run_sync(partial(build_profile, rows, params))
+    await _record_analysis(recorder, result, params)
+
+    recorder.current = "narrative"
     profile_id = uuid.uuid4()
     ids = {draft.key: uuid.uuid4() for draft in result.evidence}
     evidence_rows = [
         evidence_row(draft, tenant_id=tenant_id, profile_id=profile_id, evidence_id=ids[draft.key])
         for draft in result.evidence
     ]
+    records = [evidence_record(row) for row in evidence_rows]
+    if decision_model.tier is Tier.DECISION:
+        await _enforce_decision_allowance(
+            database,
+            principal,
+            dataset.id,
+            recorder.build_id,
+            needed=decision_budget.worst_case_calls(records),
+            limit=decision_daily_limit,
+        )
     narrative = await _narrate(
         result,
-        [evidence_record(row) for row in evidence_rows],
+        records,
         provider=provider,
         decision_model=decision_model,
     )
+    summary, counts, detail, status = narrative_stage(narrative, decision_model.calls)
+    await recorder.stage("narrative", summary, counts, detail, status=status)
 
+    recorder.current = "stored"
     profile = _profile_row(
         tenant_id=tenant_id,
         profile_id=profile_id,
@@ -270,6 +340,7 @@ async def build_and_store(
         ids=ids,
         narrative=narrative,
         params=params,
+        build_id=recorder.build_id,
     )
     async with database.tenant_session(tenant_id) as session:
         # No ORM relationships are mapped, so the unit of work does not order
@@ -293,9 +364,151 @@ async def build_and_store(
                 "holdout_passed": profile.holdout_passed,
                 "promising_method": profile.promising_method,
                 "narrative_status": narrative.status.value,
+                "build_id": str(recorder.build_id),
+                "decision_calls": decision_model.calls,
             },
         )
-        return _detail(profile, dataset.name, evidence_rows)
+        out = _detail(profile, dataset.name, evidence_rows)
+    await recorder.stage(
+        "stored",
+        f"Profile stored with status {profile.status}.",
+        {
+            "profile_id": str(profile_id),
+            "profile_status": profile.status,
+            "evidence_records": len(evidence_rows),
+            "customers_scored": len(customers),
+        },
+    )
+    await recorder.succeed(profile_id, decision_model.calls)
+    return out
+
+
+async def _enforce_decision_allowance(
+    database: Database,
+    principal: Principal,
+    dataset_id: UUID,
+    build_id: UUID,
+    *,
+    needed: int,
+    limit: int,
+) -> None:
+    """Refuse (429) before any model call when the worst case does not fit today's allowance.
+
+    The refusal is audited in its own transaction, so it is kept even though
+    the build then fails; the failed ``narrative`` stage carries the message.
+    """
+    tenant_id = principal.tenant_id
+    async with database.tenant_session(tenant_id) as session:
+        check = await decision_budget.check_allowance(
+            session, tenant_id, needed=needed, limit=limit
+        )
+        if check.allowed:
+            return
+        await audit.append(
+            session,
+            tenant_id=tenant_id,
+            actor=principal.sub,
+            action=decision_budget.REFUSED_ACTION,
+            resource=f"build:{build_id}",
+            detail={"dataset_id": str(dataset_id), "build_id": str(build_id), **check.detail()},
+        )
+    raise check.refusal()
+
+
+async def _record_dataset(
+    recorder: BuildRecorder, dataset: Dataset, rows: Sequence[TransactionRow]
+) -> None:
+    gate = gate_counts(dataset.gate_report)
+    await recorder.stage(
+        "dataset",
+        f"Read {len(rows)} rows for {dataset.customer_count} customers; "
+        f"the privacy gate recorded {gate['gate_findings']} findings.",
+        {
+            "rows": len(rows),
+            "customers": dataset.customer_count,
+            "period_start": dataset.period_start,
+            "period_end": dataset.period_end,
+            **gate,
+        },
+    )
+
+
+async def _record_analysis(
+    recorder: BuildRecorder, result: ProfileResult, params: ProfileParams
+) -> None:
+    """The features, cohort, traits, holdout and model-versus-rule stages, in order."""
+    await recorder.stage(
+        "features",
+        f"Profiled {result.total_customers} customers on history before the cutoff.",
+        {
+            "customers_profiled": result.total_customers,
+            "customers_scored": len(result.customers),
+            "observation_start": result.observation_start,
+            "cutoff": result.cutoff,
+            "holdout_end": result.holdout_end,
+        },
+    )
+    recorder.current = "cohort"
+    await recorder.stage(
+        "cohort",
+        f"{result.valuable_customers} of {result.total_customers} customers are most valuable.",
+        {
+            "valuable_customers": result.valuable_customers,
+            "total_customers": result.total_customers,
+        },
+        {"definition": result.cohort_definition},
+    )
+    recorder.current = "traits"
+    suppressed = sum(1 for t in result.traits if t.suppressed)
+    kept = len(result.traits) - suppressed
+    await recorder.stage(
+        "traits",
+        f"Tested {len(result.traits)} traits: {kept} kept, "
+        f"{suppressed} withheld for groups under {params.min_cell}.",
+        {
+            "tested": len(result.traits),
+            "kept": kept,
+            "suppressed_small_groups": suppressed,
+            "min_group_size": params.min_cell,
+        },
+    )
+    recorder.current = "holdout"
+    holdout = result.holdout
+    await recorder.stage(
+        "holdout",
+        f"Holdout lift {holdout.value:.2f} against {holdout.threshold:.2f}: "
+        + ("passed." if holdout.passed else "did not pass."),
+        {
+            "passed": holdout.passed,
+            "lift": holdout.value,
+            "threshold": holdout.threshold,
+            "matched_customers": holdout.matched_customers,
+            "outcome_rate_matched": holdout.outcome_rate_matched,
+            "outcome_rate_all": holdout.outcome_rate_all,
+        },
+    )
+    recorder.current = "model_vs_rule"
+    promising = result.promising
+    learned = promising.method is PromisingMethod.LEARNED
+    await recorder.stage(
+        "model_vs_rule",
+        "The fitted model beat the rule by the margin; it is used."
+        if learned
+        else "The fitted model did not beat the rule by the margin; the rule is used.",
+        {
+            "method": promising.method.value,
+            "model_score": promising.challenger_precision_at_k,
+            "rule_score": promising.baseline_precision_at_k,
+            "required_margin": promising.margin_required,
+            "k": promising.k,
+            "evaluated_customers": promising.evaluated_customers,
+        },
+        {
+            "model": promising.challenger_name,
+            "rule": promising.baseline_name,
+            "reason": promising.reason,
+        },
+    )
 
 
 # --- reading ----------------------------------------------------------------
@@ -387,6 +600,7 @@ def _detail(profile: Profile, dataset_name: str, evidence: Sequence[Evidence]) -
             },
             "narrative": profile.narrative,
             "evidence": evidence_list(evidence),
+            "build_id": profile.build_id,
         }
     )
 

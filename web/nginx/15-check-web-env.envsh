@@ -19,6 +19,12 @@ check_web_env() {
 check_web_env API_UPSTREAM "${API_UPSTREAM:-}" 'https?://[A-Za-z0-9.-]+(:[0-9]{1,5})?'
 check_web_env OIDC_AUTHORITY "${OIDC_AUTHORITY:-}" 'https?://[A-Za-z0-9.-]+(:[0-9]{1,5})?(/[A-Za-z0-9._~/-]*)?'
 check_web_env OIDC_CLIENT_ID "${OIDC_CLIENT_ID:-}" '[A-Za-z0-9._~-]{1,128}'
+check_web_env BUILD_COMMIT "${BUILD_COMMIT:-}" '[A-Za-z0-9._-]{1,40}'
+check_web_env DEMO_GUIDE "${DEMO_GUIDE:-}" 'on|off'
+
+# /config.json carries a JSON boolean, not the on/off switch.
+if [ "$DEMO_GUIDE" = "on" ]; then DEMO_GUIDE_JSON=true; else DEMO_GUIDE_JSON=false; fi
+export DEMO_GUIDE_JSON
 
 # CSP source expressions match paths exactly, and an authority's endpoints live
 # under different paths, so connect-src gets the bare origin.

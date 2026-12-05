@@ -21,7 +21,17 @@ from insights_api.errors import install_error_handlers
 from insights_api.logging import configure_logging, get_logger
 from insights_api.middleware import BodySizeLimitMiddleware, RequestContextMiddleware
 from insights_api.narrative import make_provider
-from insights_api.routers import admin, customers, datasets, health, me, profiles
+from insights_api.routers import (
+    admin,
+    builds,
+    customers,
+    datasets,
+    health,
+    me,
+    profiles,
+    samples,
+    workspace,
+)
 from insights_api.state import AppState
 
 API_PREFIX = "/api/v1"
@@ -135,7 +145,16 @@ def create_app(
         )
 
     app.include_router(health.router)
-    for router in (me.router, datasets.router, profiles.router, customers.router, admin.router):
+    for router in (
+        me.router,
+        datasets.router,
+        profiles.router,
+        builds.router,
+        customers.router,
+        workspace.router,
+        samples.router,
+        admin.router,
+    ):
         app.include_router(router, prefix=API_PREFIX)
     return app
 

@@ -12,6 +12,9 @@ export const queryKeys = {
   audit: (limit: number, offset: number) => ["audit", limit, offset] as const,
 };
 
+/** Mutation key of the audit chain check, so the demo guide can see that the chain was verified. */
+export const verifyAuditKey = ["audit", "verify"] as const;
+
 export function useMe() {
   const api = useApi();
   return useQuery({ queryKey: queryKeys.me, queryFn: () => api.me(), staleTime: 5 * 60_000 });
@@ -66,7 +69,7 @@ export function useAudit(limit: number, offset: number) {
 
 export function useVerifyAudit() {
   const api = useApi();
-  return useMutation({ mutationFn: () => api.verifyAudit() });
+  return useMutation({ mutationKey: verifyAuditKey, mutationFn: () => api.verifyAudit() });
 }
 
 export function useUploadDataset() {

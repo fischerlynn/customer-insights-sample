@@ -25,4 +25,5 @@ async def me(principal: CurrentPrincipal, state: State) -> MeOut:
         email=principal.email,
         roles=sorted(principal.roles),
         tenant=TenantOut(id=tenant.id, name=tenant.name, slug=tenant.slug),
+        build=state.settings.build_commit,
     )

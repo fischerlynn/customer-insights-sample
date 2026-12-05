@@ -72,6 +72,11 @@ HARBOR = DemoTenant(
 DEMO_TENANTS = (ORCHARD, HARBOR)
 
 
+def find_demo_tenant(tenant_id: UUID) -> DemoTenant | None:
+    """The seeded demo tenant with this id, or ``None`` for any other tenant."""
+    return next((tenant for tenant in DEMO_TENANTS if tenant.id == tenant_id), None)
+
+
 @dataclass(frozen=True, slots=True)
 class Pipeline:
     database: Database
@@ -98,6 +103,8 @@ async def _ensure_dataset(
 
 
 async def seed_tenant(pipeline: Pipeline, tenant: DemoTenant) -> None:
+    """Load one demo tenant's datasets and profile. The seed job runs this for each tenant;
+    the API's restore-demo runs it for the caller's tenant alone."""
     principal = Principal(
         sub=SEED_ACTOR,
         name="Seed script",
@@ -147,6 +154,11 @@ async def seed_tenant(pipeline: Pipeline, tenant: DemoTenant) -> None:
         _log.info("seed_profile_published", tenant=tenant.slug)
 
 
+async def load_demo_data(pipeline: Pipeline, tenants: tuple[DemoTenant, ...]) -> None:
+    for tenant in tenants:
+        await seed_tenant(pipeline, tenant)
+
+
 async def seed_tenants(settings: SeedSettings) -> None:
     """Create the demo tenants. Needs the owner connection."""
     if not settings.migration_database_url:
@@ -184,8 +196,7 @@ async def seed_data(settings: SeedSettings) -> None:
                     http_client=http,
                 ),
             )
-            for tenant in DEMO_TENANTS:
-                await seed_tenant(pipeline, tenant)
+            await load_demo_data(pipeline, DEMO_TENANTS)
     finally:
         await runtime.dispose()
 

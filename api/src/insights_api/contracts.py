@@ -289,6 +289,25 @@ class ValidationCheck:
 
 
 @dataclass(frozen=True, slots=True)
+class SentenceCheck:
+    """One check's outcome for one sentence. ``passed`` is None when the check did not run."""
+
+    name: str
+    passed: bool | None
+    detail: str | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class SentenceReport:
+    """What the validator found for one sentence of the provider's draft. Reporting only."""
+
+    text: str
+    evidence_ids: tuple[str, ...]
+    checks: tuple[SentenceCheck, ...]
+    decision_score: float | None  # only when a decision model (not arithmetic) scored it
+
+
+@dataclass(frozen=True, slots=True)
 class ValidatedNarrative:
     source: NarrativeSource
     provider: str  # which provider was asked (even when its text was rejected)
@@ -296,3 +315,5 @@ class ValidatedNarrative:
     status: ValidationStatus
     checks: tuple[ValidationCheck, ...]
     reasons: tuple[str, ...]  # why the provider's text was rejected, if it was
+    # The provider's draft, sentence by sentence, with each check's outcome.
+    sentences: tuple[SentenceReport, ...] = ()

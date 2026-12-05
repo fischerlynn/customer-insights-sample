@@ -16,8 +16,8 @@ _log = get_logger(__name__)
 
 
 @router.get("/healthz")
-async def healthz() -> HealthOut:
-    return HealthOut(status="ok")
+async def healthz(state: Annotated[AppState, Depends(get_app_state)]) -> HealthOut:
+    return HealthOut(status="ok", build=state.settings.build_commit)
 
 
 @router.get("/readyz", response_model=ReadinessOut, responses={503: {"model": ReadinessOut}})

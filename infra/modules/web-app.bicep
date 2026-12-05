@@ -47,6 +47,14 @@ param minReplicas int
 @maxValue(30)
 param maxReplicas int
 
+@description('Build identifier shown in the footer: the web image tag. The container refuses anything outside [A-Za-z0-9._-]{1,40}.')
+@minLength(1)
+@maxLength(40)
+param buildCommit string
+
+@description('Show the guided tour panel (hosted demo).')
+param demoGuide bool
+
 @description('CPU and memory of one replica.')
 param resources containerResources
 
@@ -92,6 +100,8 @@ resource web 'Microsoft.App/containerApps@2026-07-01' = {
             { name: 'API_UPSTREAM', value: apiUpstream }
             { name: 'OIDC_AUTHORITY', value: oidcAuthority }
             { name: 'OIDC_CLIENT_ID', value: oidcClientId }
+            { name: 'BUILD_COMMIT', value: buildCommit }
+            { name: 'DEMO_GUIDE', value: demoGuide ? 'on' : 'off' }
           ]
           probes: [
             {

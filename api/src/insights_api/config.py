@@ -48,6 +48,14 @@ class ProviderSettings(_Base):
     provider_timeout_seconds: float = Field(default=30.0, gt=0)
 
 
+class BuildSettings(_Base):
+    """What this deployment is, and how much of the paid decision model a tenant may use."""
+
+    build_commit: str = "local"
+    # Calls to the decision model per tenant per UTC day; 0 means unlimited.
+    decision_daily_call_limit: int = Field(default=200, ge=0)
+
+
 class LoggingSettings(_Base):
     log_level: Literal["DEBUG", "INFO", "WARNING", "ERROR"] = "INFO"
     log_format: Literal["json", "console"] = "json"
@@ -58,7 +66,7 @@ class LoggingSettings(_Base):
         return value.upper() if isinstance(value, str) else value
 
 
-class SeedSettings(_DatabaseAuth, ProviderSettings, LoggingSettings):
+class SeedSettings(_DatabaseAuth, ProviderSettings, BuildSettings, LoggingSettings):
     """What ``python -m insights_api.seed`` needs.
 
     Each step needs only its own connection (the seed script checks), so a job
@@ -69,7 +77,7 @@ class SeedSettings(_DatabaseAuth, ProviderSettings, LoggingSettings):
     database_url: str | None = None
 
 
-class Settings(DatabaseSettings, ProviderSettings, LoggingSettings):
+class Settings(DatabaseSettings, ProviderSettings, BuildSettings, LoggingSettings):
     """Everything the API needs."""
 
     # Token validation (issuer-agnostic)

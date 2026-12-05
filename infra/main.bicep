@@ -49,9 +49,9 @@ param apiImageTag string
 @description('Repository name of the web image in the registry.')
 param webImageName string = 'insights-web'
 
-@description('Tag of the web image.')
+@description('Tag of the web image. Also its build identifier, which the web container accepts only as [A-Za-z0-9._-]{1,40}.')
 @minLength(1)
-@maxLength(128)
+@maxLength(40)
 param webImageTag string
 
 // ---------------------------------------------------------------------------------------
@@ -184,6 +184,13 @@ param jevBaseUrl string = 'https://api.typesafe.ai'
 
 @description('Jev model id.')
 param jevModel string = 'jev-latest'
+
+@description('Decision-model calls each workspace may make per UTC day (counted only when the decision provider is jev). 0 means unlimited.')
+@minValue(0)
+param decisionDailyCallLimit int = 200
+
+@description('Show the guided tour panel in the web app. Meant for the hosted demo.')
+param demoGuide bool = false
 
 // ---------------------------------------------------------------------------------------
 // Scale and size
@@ -480,6 +487,8 @@ module api 'modules/api-app.bicep' = if (deployApps) {
     maxReplicas: apiMaxReplicas
     concurrentRequestsPerReplica: apiConcurrentRequests
     resources: apiResources
+    decisionDailyCallLimit: decisionDailyCallLimit
+    buildCommit: apiImageTag
   }
 }
 
@@ -504,6 +513,8 @@ module web 'modules/web-app.bicep' = if (deployApps) {
     minReplicas: webMinReplicas
     maxReplicas: webMaxReplicas
     resources: webResources
+    buildCommit: webImageTag
+    demoGuide: demoGuide
   }
 }
 
@@ -526,6 +537,8 @@ module migrationJob 'modules/migration-job.bicep' = if (deployApps) {
     databaseName: postgres.outputs.databaseName
     createDemoTenants: seedDemoData
     replicaTimeoutSeconds: 1800
+    decisionDailyCallLimit: decisionDailyCallLimit
+    buildCommit: apiImageTag
     resources: {
       cpu: '0.5'
       memory: '1Gi'
@@ -590,6 +603,8 @@ module seedJob 'modules/seed-job.bicep' = if (deployApps && seedDemoData) {
     anthropicKeyUri: keyVault.outputs.anthropicKeyUri
     jevKeyUri: keyVault.outputs.jevKeyUri
     replicaTimeoutSeconds: 1800
+    decisionDailyCallLimit: decisionDailyCallLimit
+    buildCommit: apiImageTag
     resources: {
       cpu: '1'
       memory: '2Gi'

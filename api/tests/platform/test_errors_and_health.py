@@ -14,6 +14,8 @@ from support import (
     running_app,
 )
 
+from insights_api.config import BuildSettings
+
 
 async def test_401_403_404_422_are_problem_documents(
     api: httpx.AsyncClient, tokens: TokenFactory
@@ -65,7 +67,7 @@ async def test_unhandled_exception_is_a_500_problem_with_request_id(
 
 async def test_health_and_readiness(api: httpx.AsyncClient) -> None:
     health = await api.get("/healthz")
-    assert health.json() == {"status": "ok"}
+    assert health.json() == {"status": "ok", "build": BuildSettings().build_commit}
     assert "x-request-id" in health.headers
     ready = await api.get("/readyz")
     assert ready.status_code == 200

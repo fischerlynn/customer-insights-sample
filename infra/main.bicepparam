@@ -29,3 +29,6 @@ param postgresAdminPrincipalType = 'Group'
 // and never write a key into this file.
 param narrativeProvider = 'stub'
 param decisionProvider = 'deterministic'
+
+// The guided tour panel in the web app, for the hosted demo.
+param demoGuide = true

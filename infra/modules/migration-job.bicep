@@ -43,6 +43,13 @@ param createDemoTenants bool
 @maxValue(7200)
 param replicaTimeoutSeconds int
 
+@description('Decision-model calls each workspace may make per UTC day. 0 means unlimited.')
+@minValue(0)
+param decisionDailyCallLimit int
+
+@description('Build identifier reported by /healthz and /me: the API image tag.')
+param buildCommit string
+
 @description('CPU and memory of the job replica.')
 param resources containerResources
 
@@ -95,6 +102,8 @@ resource job 'Microsoft.App/jobs@2026-07-01' = {
             { name: 'AZURE_CLIENT_ID', value: identity.clientId }
             { name: 'MIGRATION_DATABASE_URL', value: migrationDatabaseUrl }
             { name: 'LOG_FORMAT', value: 'json' }
+            { name: 'DECISION_DAILY_CALL_LIMIT', value: string(decisionDailyCallLimit) }
+            { name: 'BUILD_COMMIT', value: buildCommit }
           ]
         }
       ]

@@ -21,6 +21,7 @@ export const analystMe: Me = {
   email: "orchard-analyst@demo.example",
   roles: ["analyst"],
   tenant: { id: ORCHARD_TENANT_ID, name: "Orchard Demo Retail", slug: "orchard" },
+  build: "local",
 };
 
 export const adminMe: Me = {
@@ -255,6 +256,7 @@ export const profileDetail: ProfileDetail = {
   },
   narrative: llmNarrative,
   evidence,
+  build_id: null,
 };
 
 export const validatedProfile: ProfileDetail = {
