@@ -344,7 +344,14 @@ def create_app(
         return req
 
     def error_redirect(params: Mapping[str, Any], exc: OAuthError) -> Response:
-        redirect_uri = _form_str(params, "redirect_uri") or ""
+        # Redirect to the registered value, never to the string taken from the
+        # request, so this cannot become an open redirect even if a caller
+        # reaches it without the check in parse_auth_request.
+        requested = _form_str(params, "redirect_uri")
+        redirect_uri = next((uri for uri in settings.redirect_uris if uri == requested), None)
+        if redirect_uri is None:
+            _log("authorize.rejected", error=exc.error, redirected=False)
+            return _error_page("Sign-in request rejected", exc.description, 400)
         query = {"error": exc.error, "error_description": exc.description}
         state = _form_str(params, "state")
         if state is not None:
