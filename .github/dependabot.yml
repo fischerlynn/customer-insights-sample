@@ -1,0 +1,12 @@
+# Every action in the workflows is pinned to a full commit SHA, with the release
+# tag kept as a trailing comment. Dependabot opens one grouped pull request a
+# week to move those pins forward, so they do not go stale.
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    groups:
+      actions:
+        patterns: ["*"]
