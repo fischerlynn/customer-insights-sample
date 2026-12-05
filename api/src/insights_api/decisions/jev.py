@@ -7,8 +7,15 @@ statement is true, which is exactly our question: "is this sentence fully
 supported by these records?". The response carries ``answers.<id>.noul``.
 
 Only the sentence and the records it cites are sent: never raw rows, never
-other evidence. Every error and every unexpected response shape raises, so
-the validator fails closed and shows the template instead.
+other evidence. Each record goes with fixed definitions of its own fields
+(``evidence_notes``), because a field name alone does not say which number is
+the model's and which the rule's, or what a lift is a ratio of. Without them
+true sentences scored either side of the threshold from one call to the next;
+the README has the measurement. The definitions are text about the schema and
+carry no data.
+
+Every error and every unexpected response shape raises, so the validator fails
+closed and shows the template instead.
 """
 
 from __future__ import annotations
@@ -20,6 +27,7 @@ from typing import Any
 import httpx
 
 from insights_api.contracts import EvidenceRecord, Judgement, Tier
+from insights_api.evidence_notes import notes_for
 
 QUESTION_ID = "supported"
 DEFAULT_THRESHOLD = 0.7  # the docs' suggested starting point for a "yes"
@@ -72,7 +80,13 @@ class JevDecisionModel:
 
     def request_body(self, claim: str, evidence: Sequence[EvidenceRecord]) -> dict[str, Any]:
         records = [
-            {"kind": r.kind.value, "label": r.label, "values": dict(r.values), "n": r.n}
+            {
+                "kind": r.kind.value,
+                "label": r.label,
+                "values": dict(r.values),
+                "n": r.n,
+                "meaning": notes_for(r),
+            }
             for r in evidence
             if not r.suppressed
         ]

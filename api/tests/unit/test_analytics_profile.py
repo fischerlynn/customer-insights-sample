@@ -17,6 +17,7 @@ from insights_api.contracts import (
     TraitResult,
     TransactionRow,
 )
+from insights_api.evidence_notes import FIELD_NOTES
 from insights_api.synth import generate_transactions
 
 START = datetime(2025, 1, 1, tzinfo=UTC)
@@ -158,3 +159,17 @@ def test_holdout_fails_on_pure_noise() -> None:
 def test_empty_input_is_an_error() -> None:
     with pytest.raises(ValueError, match="zero transactions"):
         build_profile([])
+
+
+@pytest.mark.parametrize("fixture", ["orchard_profile", "harbor_profile"])
+def test_every_evidence_field_has_a_definition(
+    fixture: str, request: pytest.FixtureRequest
+) -> None:
+    """The decision model is sent a definition per field, so a new field needs a note."""
+    profile: ProfileResult = request.getfixturevalue(fixture)
+    kinds_seen = set()
+    for draft in profile.evidence:
+        kinds_seen.add(draft.kind)
+        missing = set(draft.values) - set(FIELD_NOTES[draft.kind])
+        assert not missing, f"{draft.kind.value} evidence has fields without a note: {missing}"
+    assert kinds_seen == set(EvidenceKind) == set(FIELD_NOTES)

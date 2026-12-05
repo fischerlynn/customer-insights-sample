@@ -80,6 +80,25 @@ async def test_jev_supported_sends_only_sentence_and_cited_records(
     assert [r["label"] for r in body["state"]["evidence"]] == ["Most valuable customers"]
 
 
+def test_jev_sends_a_definition_for_each_field_the_record_carries(
+    evidence: dict[str, EvidenceRecord],
+) -> None:
+    model = JevDecisionModel(api_key="test-key")
+    trait, small = evidence["ev-trait"], evidence["ev-small"]
+    body = model.request_body("x", [trait, small])
+
+    # The suppressed record is not sent at all.
+    (sent,) = body["state"]["evidence"]
+    assert sent["values"] == dict(trait.values)
+    # One definition per field present, no definitions for fields the record lacks.
+    assert list(sent["meaning"]) == list(trait.values)
+    assert "threshold" not in sent["meaning"]
+    assert sent["meaning"]["lift"].startswith("share_valuable divided by share_all")
+    # Definitions are fixed text about the schema: none of the record's numbers appear.
+    text = " ".join(sent["meaning"].values())
+    assert not any(str(value) in text for value in trait.values.values())
+
+
 async def test_jev_unsupported_below_threshold(evidence: dict[str, EvidenceRecord]) -> None:
     judgement = await jev_with(lambda _: httpx.Response(200, json=answer(0.4))).is_supported(
         "There are 900 valuable customers.", [evidence["ev-cohort"]]
