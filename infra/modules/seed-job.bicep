@@ -5,10 +5,11 @@
 // request would. The demo tenants themselves are created by the migration job (which holds
 // the schema owner's identity) when createDemoTenants is on. Idempotent: safe to start again.
 //
-// The offline providers are used whatever the API is configured with, so loading demo data
-// never calls a hosted model.
+// It uses the same model providers as the API, with the same Key Vault references resolved
+// by the same identity, so the seeded profiles are produced exactly as a profile built
+// through the API would be. With no keys supplied that means the offline providers.
 
-import { identityInfo, containerResources } from 'types.bicep'
+import { identityInfo, containerResources, providerSettings } from 'types.bicep'
 
 @description('Azure region for the job.')
 param location string
@@ -41,6 +42,15 @@ param postgresFqdn string
 @description('Application database name.')
 param databaseName string
 
+@description('Model-provider settings, the same as the API\'s. Providers are already forced to their offline defaults when no key exists.')
+param providers providerSettings
+
+@description('Key Vault URI of the Anthropic key, or empty.')
+param anthropicKeyUri string
+
+@description('Key Vault URI of the Jev key, or empty.')
+param jevKeyUri string
+
 @description('Seconds one execution may run before it is stopped.')
 @minValue(60)
 @maxValue(7200)
@@ -50,6 +60,46 @@ param replicaTimeoutSeconds int
 param resources containerResources
 
 var databaseUrl = 'postgresql+asyncpg://${identity.name}@${postgresFqdn}:5432/${databaseName}?ssl=require'
+
+// Key Vault references, resolved by the API identity (Key Vault Secrets User on each secret).
+var secrets = concat(
+  empty(anthropicKeyUri)
+    ? []
+    : [
+        {
+          name: 'anthropic-api-key'
+          keyVaultUrl: anthropicKeyUri
+          identity: identity.id
+        }
+      ],
+  empty(jevKeyUri)
+    ? []
+    : [
+        {
+          name: 'jev-api-key'
+          keyVaultUrl: jevKeyUri
+          identity: identity.id
+        }
+      ]
+)
+
+var baseEnv = [
+  { name: 'DB_AUTH_MODE', value: 'azure_identity' }
+  { name: 'AZURE_CLIENT_ID', value: identity.clientId }
+  { name: 'DATABASE_URL', value: databaseUrl }
+  { name: 'NARRATIVE_PROVIDER', value: providers.narrativeProvider }
+  { name: 'DECISION_PROVIDER', value: providers.decisionProvider }
+  { name: 'JEV_BASE_URL', value: providers.jevBaseUrl }
+  { name: 'JEV_MODEL', value: providers.jevModel }
+  { name: 'LOG_FORMAT', value: 'json' }
+]
+
+var containerEnv = concat(
+  baseEnv,
+  empty(providers.anthropicModel) ? [] : [{ name: 'ANTHROPIC_MODEL', value: providers.anthropicModel }],
+  empty(anthropicKeyUri) ? [] : [{ name: 'ANTHROPIC_API_KEY', secretRef: 'anthropic-api-key' }],
+  empty(jevKeyUri) ? [] : [{ name: 'JEV_API_KEY', secretRef: 'jev-api-key' }]
+)
 
 resource job 'Microsoft.App/jobs@2026-07-01' = {
   name: jobName
@@ -78,6 +128,7 @@ resource job 'Microsoft.App/jobs@2026-07-01' = {
           identity: identity.id
         }
       ]
+      secrets: secrets
     }
     template: {
       containers: [
@@ -97,14 +148,7 @@ resource job 'Microsoft.App/jobs@2026-07-01' = {
             cpu: json(resources.cpu)
             memory: resources.memory
           }
-          env: [
-            { name: 'DB_AUTH_MODE', value: 'azure_identity' }
-            { name: 'AZURE_CLIENT_ID', value: identity.clientId }
-            { name: 'DATABASE_URL', value: databaseUrl }
-            { name: 'NARRATIVE_PROVIDER', value: 'stub' }
-            { name: 'DECISION_PROVIDER', value: 'deterministic' }
-            { name: 'LOG_FORMAT', value: 'json' }
-          ]
+          env: containerEnv
         }
       ]
     }

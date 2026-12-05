@@ -143,7 +143,7 @@ resource database 'Microsoft.DBforPostgreSQL/flexibleServers/databases@2026-10-0
 // Server parameters that make the TLS requirement explicit rather than relying on defaults.
 var serverParameters = [
   {
-    name: 'require_secure_connection'
+    name: 'require_secure_transport'
     value: 'on'
   }
   {

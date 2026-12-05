@@ -1,12 +1,14 @@
 // Customer insights sample on Azure Container Apps.
 //
-// Written and syntax-validated only: this template has been compiled and linted, but has
-// NEVER been deployed. See infra/README.md for what that leaves unverified.
+// Deployed once (2026-12-04, West US 2) as a hosted demo, with deployDemoIssuer and
+// seedDemoData on. infra/README.md says what that verified, what it found, and what is still
+// unverified; the default path with an external identity provider has not been deployed.
 //
 // Deploy in two phases (README "Deployment order"):
 //   1. deployApps = false  -> network, logs, registry, identities, PostgreSQL, Key Vault, environment
 //      then: run scripts/bootstrap-db.sql as the Entra admin, push images to the registry
 //   2. deployApps = true   -> api, web and the migration job
+//                             (plus the sign-in service and the seed job for a hosted demo)
 
 targetScope = 'resourceGroup'
 
@@ -560,7 +562,7 @@ module issuer 'modules/issuer-app.bicep' = if (deployIssuerApp) {
   }
 }
 
-// Hosted demo only: loads the synthetic demo data as the API identity.
+// Hosted demo only: loads the synthetic demo data as the API identity, with the API's providers.
 module seedJob 'modules/seed-job.bicep' = if (deployApps && seedDemoData) {
   name: 'seed-job'
   params: {
@@ -578,6 +580,15 @@ module seedJob 'modules/seed-job.bicep' = if (deployApps && seedDemoData) {
     }
     postgresFqdn: postgres.outputs.fqdn
     databaseName: postgres.outputs.databaseName
+    providers: {
+      narrativeProvider: effectiveNarrativeProvider
+      anthropicModel: anthropicModel
+      decisionProvider: effectiveDecisionProvider
+      jevBaseUrl: jevBaseUrl
+      jevModel: jevModel
+    }
+    anthropicKeyUri: keyVault.outputs.anthropicKeyUri
+    jevKeyUri: keyVault.outputs.jevKeyUri
     replicaTimeoutSeconds: 1800
     resources: {
       cpu: '1'

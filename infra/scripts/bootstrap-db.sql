@@ -9,8 +9,10 @@
 --   insights_app     insights_app (NOLOGIN group)       receives table privileges from migrations
 --   insights_api     <api identity name>                member of insights_app; NOBYPASSRLS
 --
--- Run it with psql from a machine that can reach the server's private endpoint (the server
--- has no public access), signed in as a member of the administrator group:
+-- Run it with psql from a machine that can reach the server, signed in as a member of the
+-- administrator group. The server has no public access, so that is either a machine on the
+-- private network or, for a short-lived demo, a temporary firewall rule for one address
+-- (infra/README.md, "Hosted demo"):
 --
 --   export PGHOST=<postgresFqdn output>  PGUSER='<admin group display name>'  PGSSLMODE=require
 --   export PGPASSWORD="$(az account get-access-token --resource-type oss-rdbms --query accessToken -o tsv)"
@@ -25,7 +27,8 @@
 -- ("Manage Microsoft Entra roles"): pgaadauth_create_principal_with_oid(roleName, objectId,
 -- objectType, isAdmin, isMfa), which must be called while connected to the "postgres" database.
 -- The object-id variant is used so that the mapping does not depend on display names being
--- unique in the tenant. Written from documentation; never executed against a real server.
+-- unique in the tenant. Executed once against a real server (PostgreSQL 17, 2026-12-04) by a
+-- user administrator; an administrator group is the recommended setup and was not exercised.
 
 \set ON_ERROR_STOP on
 

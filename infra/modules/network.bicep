@@ -27,8 +27,13 @@ param privateEndpointSubnetPrefix string
 // Documented zone name for PostgreSQL flexible server private endpoints in Azure public cloud.
 // environment() publishes no PostgreSQL suffix; sovereign clouds use a different zone.
 var postgresDnsZoneName = 'privatelink.postgres.database.azure.com'
-// Key Vault's DNS suffix is published by the environment() function (e.g. ".vault.azure.net").
-var keyVaultDnsZoneName = 'privatelink${environment().suffixes.keyvaultDns}'
+// Key Vault's private-link zone is "privatelink.vaultcore.<cloud suffix>", not the vault's own
+// ".vault.<cloud suffix>" name: a vault's public name is a CNAME to
+// "<name>.privatelink.vaultcore.azure.net". environment() publishes the vault suffix
+// (".vault.azure.net"), so the zone name is derived from it. With the wrong zone name the
+// private endpoint's DNS zone group writes no record, the vault name keeps resolving to its
+// public address, and Key Vault references fail (found on the first real deployment).
+var keyVaultDnsZoneName = replace('privatelink${environment().suffixes.keyvaultDns}', '.vault.', '.vaultcore.')
 
 resource appsNsg 'Microsoft.Network/networkSecurityGroups@2026-03-01' = {
   name: '${nsgNamePrefix}-apps'
