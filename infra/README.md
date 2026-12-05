@@ -1,14 +1,16 @@
 # Azure infrastructure (Bicep)
 
-> **Status: deployed once, as a hosted demo.** On 2026-12-04 these templates were deployed to a
+> **Status: deployed as a hosted demo, most recently at commit `9da6a8b`.** On 2026-12-04 these templates were deployed to a
 > personal subscription (West US 2) with `deployDemoIssuer` and `seedDemoData` on, and the
 > running application was tested through its public address. That one run found and fixed
 > real faults; [What the first deployment found](#what-the-first-deployment-found) lists them,
 > [What the deployment verified](#what-the-deployment-verified) says what now rests on
 > evidence, and [What remains unverified](#what-remains-unverified) says what does not. One
 > run of one small configuration is not a production track record. That run was of the
-> previous version; the changes since (see [Settings added in this version](#settings-added-in-this-version))
-> have been compiled and linted, not deployed.
+> previous version. On 2026-12-05 this version (commit `9da6a8b`, with the
+> [settings added in this version](#settings-added-in-this-version)) was deployed to the same
+> demo, its data reset and re-seeded, and the browser suite passed there; see
+> [This version (`9da6a8b`)](#this-version-9da6a8b).
 
 This folder describes how the sample runs on Azure Container Apps with managed identities
 and Azure Database for PostgreSQL flexible server. By default a deployment points at a real
@@ -168,8 +170,9 @@ separate, deliberate grants. The registry has no admin user. The vault has purge
 | `BUILD_COMMIT` (not a parameter) | API app and both jobs: `apiImageTag`. Web app: `webImageTag` | The build stamp shown by `/healthz`, `/api/v1/me` and the web footer. The web container refuses to start unless it matches `[A-Za-z0-9._-]{1,40}`, so `webImageTag` is now limited to 40 characters. Tag images with the commit id to make the stamp meaningful. |
 
 The web app's nginx proxies the build event stream (`/api/v1/builds/{id}/events`) with
-buffering off and a 300 s read timeout. Container Apps ingress was not tested with it; see
-[What remains unverified](#what-remains-unverified).
+buffering off and a 300 s read timeout. On the hosted demo at `9da6a8b` the live-build
+browser test received the stream through Container Apps ingress and this proxy; longer
+builds near the timeouts were not tried (see [What remains unverified](#what-remains-unverified)).
 
 **Migration `0002_build_record` must run before the new API image serves traffic.** The new
 API reads and writes the `builds` and `build_stages` tables and `profiles.build_id`, which
@@ -257,6 +260,26 @@ derives from the resource group.
    point on a demo and never appropriate anywhere else. The Playwright suite passed again
    afterwards (9 passed).
 
+### This version (`9da6a8b`)
+
+Run on 2026-12-05, in this order:
+
+1. **Deploy** the template with the API, web and job images tagged `9da6a8b`. The
+   deployment succeeded. It moved the API app and the migration job to the new image
+   together; the migration-first order described under
+   [Settings added in this version](#settings-added-in-this-version) was not followed.
+2. **Reset and migrate**: one execution of the migration job with its arguments overridden
+   (`alembic downgrade base`, `upgrade head` to `0002_build_record`, then `--step tenants`).
+   Succeeded.
+3. **Re-seed**: the seed job. Succeeded. The API revision was then restarted.
+4. **Check the stamp**: the hosted web app's `/config.json` reported build `9da6a8b` and
+   the demo guide on.
+5. **Test**: the Playwright suite (Chromium) against the public address with
+   `E2E_ALLOW_MUTATION=1`: 15 passed, 0 skipped (1.9 min). The data-changing specs ran:
+   workspace (reset one workspace from the app and restore its demo data), live build,
+   samples and the tour. Export, tenant isolation by id, the audit page and the password
+   sign-in tests passed too.
+
 ### Resetting demo data
 
 There are now two ways, from least to most destructive:
@@ -274,7 +297,9 @@ There are now two ways, from least to most destructive:
    destroys every tenant's data and audit log; use it only on a demo, and try the
    downgrade-and-upgrade round trip on a local database first.
 
-Neither has been run on Azure for this version.
+Both have now been run on Azure for this version (`9da6a8b`): the jobs reset in step 2 of
+[This version](#this-version-9da6a8b), and the in-app reset and restore by the workspace
+browser test in step 5.
 
 Tear it down by deleting the resource group. The vault is purge-protected, so its name
 stays reserved while soft-deleted: a later deployment needs a different resource group or
@@ -353,15 +378,22 @@ Subscription and platform limits met on the way (not template faults):
   sign-in with passwords, a wrong password refused, the password-less token route absent,
   a profile of one tenant returning 404 to a signed-in user of another, the audit page
   refused to an analyst and its chain verifying for an admin.
+- **This version, `9da6a8b`** (2026-12-05): the template deployed with the new tags and
+  settings; migration `0002_build_record` applied by the migration job after a downgrade to
+  base; the seed job re-seeded the demo tenants; `/config.json` reported build `9da6a8b`
+  with the demo guide on; and the Playwright suite passed with data-changing specs allowed,
+  15 passed and 0 skipped, including workspace reset and restore, the live build stream
+  through ingress and the web proxy, samples, the tour and export.
 
 ## What remains unverified
 
-- **This version on Azure.** Everything under [What the deployment verified](#what-the-deployment-verified)
-  was observed on the previous version. This version (migration `0002_build_record`,
-  `decisionDailyCallLimit`, `demoGuide`, `BUILD_COMMIT`) has only been compiled and linted
-  here. In particular the live build stream through Container Apps ingress and the web
-  app's nginx (ingress timeouts and buffering), the migration order above, and both reset
-  procedures have not been run on Azure.
+- **Parts of this version on Azure.** `9da6a8b` was deployed and its browser suite passed
+  (see [What the deployment verified](#what-the-deployment-verified)), but the daily
+  decision-call allowance was not driven to its limit, the migration-before-API order
+  above was not followed (the migration ran after the deployment), the live build stream
+  was not held open near the ingress or proxy timeouts, and the Jev scores of the re-seeded
+  summaries were not inspected. The items observed only on the previous version (database
+  roles, Key Vault references) were not re-checked individually.
 - **The default path with an external identity provider.** The demo used this repository's
   sign-in service. `oidcIssuer`, `oidcClientId` and the redirect URI step have not been
   exercised against a real provider.
