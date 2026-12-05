@@ -220,6 +220,18 @@ derives from the resource group.
    and Key Vault references as the API.
 6. **Test**: the Playwright suite pointed at the public address (see the root README),
    9 passed.
+7. **Update the API image.** After the change to what is sent to Jev (root README, "What
+   the hosted Jev run found"), the API image was rebuilt, pushed under the new commit id
+   and the template deployed again with only `apiImageTag` changed. The API and both jobs
+   moved to the new image; web and issuer stayed on theirs.
+8. **Reset the demo data**, so the seeded summaries were produced by the new code. One
+   execution of the migration job with its arguments overridden for that run only
+   (`alembic downgrade base`, then `upgrade head`, then `--step tenants`), then the seed
+   job, then a restart of the API revision. This went through the jobs' own identities and
+   the private endpoint; no firewall rule was opened. The downgrade-and-upgrade round trip
+   was run against a local database first. It destroys every tenant's data, which is the
+   point on a demo and never appropriate anywhere else. The Playwright suite passed again
+   afterwards (9 passed).
 
 Tear it down by deleting the resource group. The vault is purge-protected, so its name
 stays reserved while soft-deleted: a later deployment needs a different resource group or
@@ -315,8 +327,9 @@ Subscription and platform limits met on the way (not template faults):
   autogrow, more than one replica under load, scaling rules, other regions, sovereign
   clouds (the Key Vault zone name is derived, not observed, there).
 - **Operations over time**: secret rotation (a Key Vault reference without a version is
-  refreshed by the platform on its own schedule), image updates, backups and restore, cost
-  against the estimate, and log ingestion after the first hour.
+  refreshed by the platform on its own schedule), image updates beyond the single API
+  update above, backups and restore, cost against the estimate, and log ingestion after
+  the first hour.
 - **Defaults chosen conservatively without tuning**: probe timings, replica counts and the
   HTTP concurrency threshold.
 - **API versions** are the newest stable versions known to Bicep CLI 0.49.2's type index

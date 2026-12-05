@@ -280,7 +280,10 @@ Both default to offline stand-ins, so no key is needed. To use a real one, set i
 
 With `jev`, each sentence of a summary and the records it cites are sent to TypeSafe's
 hosted API. Only aggregate evidence records are sent, never transactions or customer
-references. If the call fails or times out, the summary is rejected and the template used.
+references. Each record goes with a fixed plain-language definition of its fields
+(`api/src/insights_api/evidence_notes.py`): text about the schema, the same for every
+tenant, with no data in it. If the call fails or times out, the summary is rejected and the
+template used.
 
 ## Run the tests
 
@@ -362,13 +365,13 @@ Run locally, in containers, on a freshly created database, unless the row says o
 |---|---|
 | The "Run it" steps from a fresh `git clone`, on an empty database | All services healthy; migration and seed exit 0 |
 | API: `ruff check`, `ruff format --check`, `mypy src` (strict) | Clean |
-| API: `pytest` | 192 passed (includes one live call to Jev, which needs a key; without one it is skipped) |
+| API: `pytest` | 195 passed (includes one live call to Jev, which needs a key; without one it is skipped) |
 | Demonstration issuer: `ruff`, `mypy`, `pytest` | Clean; 84 passed |
 | Web: `eslint`, `tsc`, `vitest`, production build | Clean; 52 passed; build succeeds |
 | End to end: Playwright (Chromium) against the running stack | 5 passed, 4 skipped (the password sign-in tests do not apply to the open local issuer); with the local issuer in password mode, 9 passed |
 | Bicep: build and lint of `main.bicep`, every module and the parameter file | Clean |
 | GitHub Actions workflow: `actionlint` | Clean |
-| GitHub Actions workflow: run on GitHub-hosted runners | All five jobs pass. The API job reports 191 passed and 1 skipped: the live Jev test, because CI holds no key |
+| GitHub Actions workflow: run on GitHub-hosted runners | All five jobs pass. The API job reports 194 passed and 1 skipped: the live Jev test, because CI holds no key |
 | Jev as the decision provider through the running API | Summary accepted with the fourth check performed by Jev; with `stub_unfaithful` the summary was rejected and the template shown |
 
 Run once on Azure (2026-12-04), as a hosted demo in a personal subscription, from the Bicep in
@@ -382,7 +385,42 @@ Run once on Azure (2026-12-04), as a hosted demo in a personal subscription, fro
 | Web to API over the internal address; API to the issuer's key set | Working: the browser tests below go through both |
 | End to end: Playwright (Chromium) against the hosted address | 9 passed, including tenant isolation by id, the admin-only audit page and the password sign-in tests |
 | Jev key held in Key Vault, read through a Key Vault reference | The key exists only as a vault secret; the API and the seed job resolve it with the API identity over the vault's private endpoint, with the vault's public access disabled |
-| Jev as the decision provider on the hosted demo | Jev was called for every claim. It scored one claim in each seeded summary 0.67 against the 0.70 threshold, so both seeded summaries were stored as rejected and the template is shown, with the failed check and score on the page. The cited records do contain what those claims state, so this is the check being strict, not the text being wrong; the threshold was left alone |
+| Jev as the decision provider on the hosted demo | On the first seeding Jev scored one true sentence in each seeded summary 0.67 against the 0.70 threshold, so both were rejected and the template shown. The cause and the fix are under [What the hosted Jev run found](#what-the-hosted-jev-run-found). After the fix, a redeploy and a fresh seed, both seeded summaries are accepted with the fourth check performed by Jev, and the browser tests pass again (9 passed) |
+
+### What the hosted Jev run found
+
+The rejected sentences were true: the cited records held exactly what they stated. Scoring
+them repeatedly showed why they failed. A record is a label plus short field names such as
+`challenger_precision_at_k` or `lift`, and nothing told the judge which number belonged to
+the model and which to the rule, or what a lift was a ratio of. True sentences about those
+fields scored between 0.52 and 0.82, on both sides of the threshold, so the same summary
+could pass on one run and fail on the next.
+
+The fix sends a plain-language definition of each field with the record. The threshold
+stayed at 0.70. Before changing the adapter I checked the idea on a small labelled set,
+because definitions that only made the judge more agreeable would be worse than the fault:
+
+| Sentences, each scored 6 times | Without definitions | With definitions |
+|---|---|---|
+| 20 true sentences: accepted | 86 of 120 | 114 of 120 |
+| 18 false sentences: rejected | 108 of 108 | 107 of 108 |
+
+What that does and does not show:
+
+- It is one run, on the two synthetic demo profiles, with false sentences I wrote by hand
+  (swapped numbers, reversed direction, a wrong population, an invented detail). It was
+  enough to choose between two request shapes. It is not a benchmark, and the script is
+  not in this repository.
+- The six true sentences still rejected were one sentence, scored six times: the
+  template's wording for a trait with a lift below 1 ("..., a lift of 0.4"). The template
+  writes about the highest-lift traits, so it does not produce that sentence for these
+  profiles.
+- The one false sentence accepted described the most valuable group with the spend share
+  in place of the customer share. It scored exactly 0.70 once in six, and was already the
+  weakest rejection without definitions (0.24 to 0.61). A single call to the judge is
+  still noisy near the threshold; see "Models" under next steps.
+- Check 3 (numbers match) is computed and runs before the judge, so a sentence with a
+  number that is not in its record never reaches Jev at all.
 
 Not verified, and why:
 
@@ -420,8 +458,11 @@ Not verified, and why:
 - Track every model and prompt version against the profiles it produced, and re-run the
   model-versus-rule comparison on a schedule so a model that stops earning its place is
   dropped automatically.
-- Build a labelled evaluation set for the "claims supported" check and measure both
-  decision providers against it before trusting either in front of customers.
+- Build a proper labelled evaluation set for the "claims supported" check and keep it in
+  the repository, so both decision providers are measured on every change. The one-off
+  check above covered 38 sentences from two synthetic profiles. Ask the judge more than
+  once per sentence and take the majority, since single scores near the threshold vary
+  between calls.
 - Add fairness checks on traits before publishing: a trait can be a proxy for a protected
   characteristic even when the column is harmless.
 - Per-tenant limits on model spend, with timeouts and circuit breakers already in place.
