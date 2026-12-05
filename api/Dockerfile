@@ -11,14 +11,14 @@ WORKDIR /src
 RUN --mount=type=cache,target=/root/.cache/uv \
     --mount=type=bind,source=pyproject.toml,target=pyproject.toml \
     --mount=type=bind,source=uv.lock,target=uv.lock \
-    uv sync --frozen --no-dev --extra anthropic --no-install-project
+    uv sync --frozen --no-dev --extra anthropic --extra azure --no-install-project
 # README.md is the package's declared readme, which the build backend reads.
 COPY pyproject.toml uv.lock README.md ./
 COPY src ./src
 # --no-editable installs the package into the venv, so the runtime stage needs
 # only the venv and never sees the build context.
 RUN --mount=type=cache,target=/root/.cache/uv \
-    uv sync --frozen --no-dev --extra anthropic --no-editable
+    uv sync --frozen --no-dev --extra anthropic --extra azure --no-editable
 
 # The uv image above is built on this one, so the venv's interpreter path
 # (/usr/local/bin/python3) is identical. No compilers or uv in this stage.

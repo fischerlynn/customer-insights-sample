@@ -1,13 +1,23 @@
-"""A deliberately small OpenID Connect issuer for local development and tests.
+"""A deliberately small OpenID Connect issuer for local development and demos.
 
-It exists so the sample runs offline with realistic sign-in: authorization code
-flow with PKCE (S256 only), RS256 tokens and a published JWKS. It has no
-passwords and no sessions: whoever reaches the user picker can be anyone. That
-is the point for a demo and the reason it must never be deployed.
+It exists so the sample runs with realistic sign-in: authorization code flow
+with PKCE (S256 only), RS256 tokens and a published JWKS. It has two modes.
 
-The signing key lives only in process memory and is regenerated on every start,
-so run a single process (tokens from one process do not verify against another)
-and expect existing sign-ins to stop working after a restart.
+Open mode (the default, ``DEMO_USER_PASSWORD_HASHES`` unset): no passwords and
+no sessions; whoever reaches the user picker can be anyone. That is the point
+for local development and tests, and the reason open mode must never be
+reachable from a network you do not control.
+
+Password mode (``DEMO_USER_PASSWORD_HASHES`` set): each listed demo account
+needs its password (scrypt hashes, see passwords.py), failures are throttled,
+and the password-less ``/dev/token`` shortcut is switched off. It exists so a
+hosted demonstration with synthetic data can sit behind per-account passwords.
+
+Neither mode is a production identity provider: the signing key and the
+authorization codes live only in process memory, the users are fixed, and there
+is no MFA, account recovery or session management. The key is regenerated on
+every start, so run a single process (tokens from one process do not verify
+against another) and expect existing sign-ins to stop working after a restart.
 """
 
 from __future__ import annotations
@@ -16,15 +26,19 @@ import base64
 import hashlib
 import html
 import logging
+import math
 import re
 import secrets
 import time
 import uuid
-from collections.abc import Awaitable, Callable, Mapping
+from collections import deque
+from collections.abc import Awaitable, Callable, Iterable, Mapping
 from dataclasses import dataclass
 from typing import Any
 from urllib.parse import urlencode, urlsplit
 
+import anyio
+import anyio.to_thread
 import jwt
 from cryptography.hazmat.primitives.asymmetric import rsa
 from fastapi import FastAPI, Request
@@ -33,6 +47,7 @@ from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, Resp
 from starlette.datastructures import FormData
 
 from dev_issuer.config import Settings
+from dev_issuer.passwords import hash_password, parse_hash, verify_password
 from dev_issuer.users import DEMO_USERS, DemoUser
 
 log = logging.getLogger("dev_issuer")
@@ -46,6 +61,13 @@ _CHALLENGE_RE = re.compile(r"^[A-Za-z0-9_-]{43}$")
 _OPAQUE_RE = re.compile(r"^[\x21-\x7e]{1,512}$")
 
 _MAX_PENDING_CODES = 1000
+
+# Password mode. Anything longer is refused (after the same dummy work).
+_MAX_PASSWORD_CHARS = 1024
+# scrypt allocates ~16 MiB per call; cap how many run at once.
+_MAX_CONCURRENT_VERIFICATIONS = 4
+_WRONG_PASSWORD = "Wrong user or password."  # noqa: S105 - a message, not a password
+_TOO_MANY_ATTEMPTS = "Too many attempts. Try again later."
 
 
 def _log(event: str, **fields: Any) -> None:
@@ -104,6 +126,98 @@ class CodeStore:
         return pending
 
 
+@dataclass
+class _LockState:
+    failures: int = 0  # consecutive, since the last lockout or success
+    lockouts: int = 0  # since the last success
+    locked_until: float = 0.0
+    in_flight: int = 0
+
+
+class LoginThrottle:
+    """In-memory brute-force limits for password sign-in.
+
+    Per username: after ``max_failures`` consecutive failures the name is
+    locked for ``base_lock`` seconds, doubling on each further lockout up to
+    ``max_lock``; a success resets it. Globally: at most ``global_max``
+    failures per rolling ``global_window`` seconds across all names.
+
+    Memory is bounded: only the known usernames get their own state, every
+    other name shares one bucket, and the global window keeps at most
+    ``global_max`` timestamps. Attempts still being verified count as pending
+    failures, so a burst of concurrent requests cannot slip past the limits
+    while scrypt runs.
+    """
+
+    _OTHER = "\x00other"  # cannot collide with a real username
+
+    def __init__(
+        self,
+        known_usernames: Iterable[str],
+        clock: Callable[[], float],
+        *,
+        max_failures: int = 5,
+        base_lock: float = 60.0,
+        max_lock: float = 15 * 60.0,
+        global_max: int = 30,
+        global_window: float = 60.0,
+    ) -> None:
+        self._clock = clock
+        self._max_failures = max_failures
+        self._base_lock = base_lock
+        self._max_lock = max_lock
+        self._global_max = global_max
+        self._global_window = global_window
+        self._states = {name: _LockState() for name in (*known_usernames, self._OTHER)}
+        self._recent: deque[float] = deque(maxlen=global_max)
+        self._in_flight = 0
+
+    def _state(self, username: str) -> _LockState:
+        return self._states.get(username) or self._states[self._OTHER]
+
+    def _prune(self, now: float) -> None:
+        while self._recent and self._recent[0] <= now - self._global_window:
+            self._recent.popleft()
+
+    def begin(self, username: str) -> float | None:
+        """Reserve an attempt, or return seconds to wait if it must not be made."""
+        now = self._clock()
+        self._prune(now)
+        state = self._state(username)
+        if state.locked_until > now:
+            return state.locked_until - now
+        if len(self._recent) + self._in_flight >= self._global_max:
+            if len(self._recent) >= self._global_max:
+                return self._recent[0] + self._global_window - now
+            return 1.0  # full of attempts still being checked
+        if state.failures + state.in_flight >= self._max_failures:
+            return 1.0
+        state.in_flight += 1
+        self._in_flight += 1
+        return None
+
+    def finish(self, username: str, *, success: bool) -> float | None:
+        """Record the outcome of a reserved attempt; return the lock length if it locked."""
+        now = self._clock()
+        state = self._state(username)
+        state.in_flight -= 1
+        self._in_flight -= 1
+        if success:
+            state.failures = state.lockouts = 0
+            state.locked_until = 0.0
+            return None
+        self._prune(now)
+        self._recent.append(now)
+        state.failures += 1
+        if state.failures < self._max_failures:
+            return None
+        duration = min(self._base_lock * (1 << state.lockouts), self._max_lock)
+        state.failures = 0
+        state.lockouts = min(state.lockouts + 1, 32)  # past the cap anyway; no overflow
+        state.locked_until = now + duration
+        return duration
+
+
 class SigningKey:
     def __init__(self) -> None:
         self._private = rsa.generate_private_key(public_exponent=65537, key_size=2048)
@@ -151,19 +265,49 @@ border-radius:.5rem;background:#fff;font:inherit;cursor:pointer;text-align:left}
 button:hover,button:focus-visible{border-color:#1c1917;outline:2px solid #1c1917}
 .meta{color:#57534e;font-size:.875rem}
 .error{border-left:4px solid #b91c1c;padding:.5rem 1rem;background:#fff}
+.banner.demo{background:#1e3a8a}
+fieldset{border:1px solid #a8a29e;border-radius:.5rem;padding:.5rem 1rem;margin:0;background:#fff}
+legend{font-weight:600;padding:0 .25rem}
+.account{display:flex;gap:.75rem;align-items:baseline;padding:.5rem 0;cursor:pointer}
+.account input{margin:0}
+.account .meta{margin-left:auto}
+.field{display:grid;gap:.25rem;margin-top:.5rem}
+label{font-weight:600}
+.account,.account span{font-weight:400}
+input[type=password]{padding:.6rem .75rem;border:1px solid #a8a29e;border-radius:.5rem;font:inherit}
+input:focus-visible{outline:2px solid #1c1917;outline-offset:1px}
+button.primary{justify-content:center;background:#1c1917;color:#fff;margin-top:.5rem}
 """.strip()
 # Allow exactly this stylesheet and nothing else: no scripts, no external assets.
+# One stylesheet serves both modes, so there is still a single hash.
 _STYLE_HASH = base64.b64encode(hashlib.sha256(_STYLE.encode()).digest()).decode()
 
+_OPEN_BANNER = (
+    '<div class="banner" role="alert" data-testid="dev-issuer-banner">'
+    "Development issuer: anyone can sign in as anyone. Do not deploy.</div>"
+)
+_DEMO_BANNER = (
+    '<div class="banner demo" role="note" data-testid="dev-issuer-banner">'
+    "Demonstration sign-in: fixed demo accounts and synthetic data. "
+    "Not a production identity provider.</div>"
+)
 
-def _page(title: str, body: str, *, status: int = 200, form_targets: str = "") -> HTMLResponse:
+
+def _page(
+    title: str,
+    body: str,
+    *,
+    password_mode: bool = False,
+    status: int = 200,
+    form_targets: str = "",
+    headers: Mapping[str, str] | None = None,
+) -> HTMLResponse:
+    banner = _DEMO_BANNER if password_mode else _OPEN_BANNER
     document = (
         '<!doctype html><html lang="en"><head><meta charset="utf-8">'
         '<meta name="viewport" content="width=device-width,initial-scale=1">'
         f"<title>{html.escape(title)}</title><style>{_STYLE}</style></head><body>"
-        '<div class="banner" role="alert" data-testid="dev-issuer-banner">'
-        "Development issuer: anyone can sign in as anyone. Do not deploy.</div>"
-        f"<main>{body}</main></body></html>"
+        f"{banner}<main>{body}</main></body></html>"
     )
     # form-action must also cover the redirect that follows the POST, because
     # browsers apply it to the whole redirect chain.
@@ -180,11 +324,12 @@ def _page(title: str, body: str, *, status: int = 200, form_targets: str = "") -
             "Referrer-Policy": "no-referrer",
             "X-Content-Type-Options": "nosniff",
             "X-Frame-Options": "DENY",
+            **(headers or {}),
         },
     )
 
 
-def _picker_body(req: AuthRequest) -> str:
+def _hidden_inputs(req: AuthRequest) -> str:
     hidden = {
         "response_type": "code",
         "client_id": req.client_id,
@@ -195,10 +340,14 @@ def _picker_body(req: AuthRequest) -> str:
         "code_challenge": req.code_challenge,
         "code_challenge_method": "S256",
     }
-    inputs = "".join(
+    return "".join(
         f'<input type="hidden" name="{name}" value="{html.escape(value)}">'
         for name, value in hidden.items()
     )
+
+
+def _picker_body(req: AuthRequest) -> str:
+    inputs = _hidden_inputs(req)
     buttons = "".join(
         f'<button type="submit" name="username" value="{html.escape(u.username)}" '
         f'data-testid="demo-user-{html.escape(u.username)}">'
@@ -213,9 +362,48 @@ def _picker_body(req: AuthRequest) -> str:
     )
 
 
-def _error_page(title: str, detail: str, status: int) -> HTMLResponse:
+def _signin_body(
+    req: AuthRequest,
+    usernames: Iterable[str],
+    *,
+    error: str | None = None,
+    selected: str | None = None,
+) -> str:
+    """Password mode: choose an account, type its password. No scripts needed."""
+    accounts = []
+    for username in usernames:
+        u = DEMO_USERS[username]
+        name = html.escape(u.username)
+        checked = " checked" if username == selected else ""
+        accounts.append(
+            f'<label class="account"><input type="radio" name="username" value="{name}" '
+            f'data-testid="demo-user-{name}" required{checked}>'
+            f"<span>{html.escape(u.name)}</span>"
+            f'<span class="meta">{html.escape(u.tenant_name)} &middot; '
+            f"{html.escape(', '.join(u.roles))}</span></label>"
+        )
+    message = (
+        f'<p class="error" role="alert" data-testid="sign-in-error">{html.escape(error)}</p>'
+        if error
+        else ""
+    )
+    return (
+        f"<h1>Sign in to the demonstration</h1>{message}"
+        f'<form method="post" action="/authorize">{_hidden_inputs(req)}'
+        f"<fieldset><legend>Demo account</legend>{''.join(accounts)}</fieldset>"
+        '<div class="field"><label for="password">Password</label>'
+        '<input id="password" type="password" name="password" '
+        'autocomplete="current-password" required data-testid="demo-password"></div>'
+        '<button type="submit" class="primary" data-testid="demo-sign-in">Sign in</button>'
+        "</form>"
+    )
+
+
+def _error_page(
+    title: str, detail: str, status: int, *, password_mode: bool = False
+) -> HTMLResponse:
     body = f'<h1>{html.escape(title)}</h1><p class="error">{html.escape(detail)}</p>'
-    return _page(title, body, status=status)
+    return _page(title, body, status=status, password_mode=password_mode)
 
 
 def _oauth_json_error(error: str, description: str, status: int = 400) -> JSONResponse:
@@ -237,9 +425,41 @@ def create_app(
     codes = CodeStore(settings.code_ttl_seconds, clock=clock)
     origins = frozenset(settings.allowed_origins)
     form_targets = " ".join(settings.allowed_origins)
+    password_mode = settings.password_mode
+    hashes = settings.password_hashes
+    signin_users = [name for name in DEMO_USERS if name in hashes]
+    throttle = LoginThrottle(DEMO_USERS, clock)
+    # Verified against when the user is unknown or has no hash, so every
+    # attempt costs one scrypt run and timing does not reveal who exists. Its
+    # cost parameters match the most expensive configured hash.
+    dummy_hash = ""
+    if password_mode:
+        costs = max(map(parse_hash, hashes.values()), key=lambda h: h.n * h.r * h.p)
+        dummy_hash = hash_password(secrets.token_urlsafe(16), n=costs.n, r=costs.r, p=costs.p)
+    limiter: anyio.CapacityLimiter | None = None
+
+    def page(
+        title: str,
+        body: str,
+        *,
+        status: int = 200,
+        with_form: bool = False,
+        headers: Mapping[str, str] | None = None,
+    ) -> HTMLResponse:
+        return _page(
+            title,
+            body,
+            password_mode=password_mode,
+            status=status,
+            form_targets=form_targets if with_form else "",
+            headers=headers,
+        )
+
+    def error_page(title: str, detail: str, status: int) -> HTMLResponse:
+        return _error_page(title, detail, status, password_mode=password_mode)
 
     app = FastAPI(
-        title="Development OIDC issuer (do not deploy)",
+        title="Demonstration OIDC issuer (not a production identity provider)",
         docs_url=None,
         redoc_url=None,
         openapi_url=None,
@@ -351,7 +571,7 @@ def create_app(
         redirect_uri = next((uri for uri in settings.redirect_uris if uri == requested), None)
         if redirect_uri is None:
             _log("authorize.rejected", error=exc.error, redirected=False)
-            return _error_page("Sign-in request rejected", exc.description, 400)
+            return error_page("Sign-in request rejected", exc.description, 400)
         query = {"error": exc.error, "error_description": exc.description}
         state = _form_str(params, "state")
         if state is not None:
@@ -363,7 +583,70 @@ def create_app(
         if exc.redirectable:
             return error_redirect(params, exc)
         _log("authorize.rejected", error=exc.error, redirected=False)
-        return _error_page("Sign-in request rejected", exc.description, 400)
+        return error_page("Sign-in request rejected", exc.description, 400)
+
+    def issue_code(req: AuthRequest, user: DemoUser) -> Response:
+        code = codes.issue(req, user.username)
+        query = {"code": code}
+        if req.state is not None:
+            query["state"] = req.state
+        _log(
+            "authorize.code_issued",
+            client_id=req.client_id,
+            sub=user.username,
+            redirect_origin=req.redirect_uri.removesuffix("/auth/callback"),
+        )
+        return RedirectResponse(f"{req.redirect_uri}?{urlencode(query)}", status_code=303)
+
+    def signin_page(
+        req: AuthRequest,
+        *,
+        status: int = 200,
+        error: str | None = None,
+        selected: str | None = None,
+        headers: Mapping[str, str] | None = None,
+    ) -> HTMLResponse:
+        body = _signin_body(req, signin_users, error=error, selected=selected)
+        return page("Demo sign-in", body, status=status, with_form=True, headers=headers)
+
+    async def check_password(password: str, encoded: str) -> bool:
+        nonlocal limiter
+        if limiter is None:  # created lazily: it belongs to the running event loop
+            limiter = anyio.CapacityLimiter(_MAX_CONCURRENT_VERIFICATIONS)
+        return await anyio.to_thread.run_sync(verify_password, password, encoded, limiter=limiter)
+
+    async def password_submit(req: AuthRequest, form: FormData) -> Response:
+        username = _form_str(form, "username") or ""
+        # Log the name only if it is a real demo user, never arbitrary input.
+        known = username if username in DEMO_USERS else None
+        selected = username if username in hashes else None
+        wait = throttle.begin(username)
+        if wait is not None:
+            retry_after = max(1, math.ceil(wait))
+            _log("authorize.throttled", sub=known, retry_after=retry_after)
+            return signin_page(
+                req,
+                status=429,
+                error=_TOO_MANY_ATTEMPTS,
+                selected=selected,
+                headers={"Retry-After": str(retry_after)},
+            )
+        success = False
+        try:
+            raw = form.get("password")
+            password = raw if isinstance(raw, str) and len(raw) <= _MAX_PASSWORD_CHARS else ""
+            encoded = hashes.get(username)
+            # Exactly one scrypt run per attempt, whoever it names.
+            matched = await check_password(password, encoded or dummy_hash)
+            success = matched and encoded is not None and password != ""
+        finally:
+            locked_for = throttle.finish(username, success=success)
+        if success:
+            return issue_code(req, DEMO_USERS[username])
+        _log("authorize.password_rejected", sub=known, known_user=known is not None)
+        if locked_for is not None:
+            _log("authorize.locked", sub=known, seconds=int(locked_for))
+        return signin_page(req, status=401, error=_WRONG_PASSWORD, selected=selected)
 
     @app.get("/.well-known/openid-configuration")
     async def discovery() -> dict[str, Any]:
@@ -412,7 +695,9 @@ def create_app(
             return error_redirect(
                 params, OAuthError("login_required", "No session.", redirectable=True)
             )
-        return _page("Development sign-in", _picker_body(req), form_targets=form_targets)
+        if password_mode:
+            return signin_page(req)
+        return page("Development sign-in", _picker_body(req), with_form=True)
 
     @app.post("/authorize")
     async def authorize_submit(request: Request) -> Response:
@@ -421,21 +706,13 @@ def create_app(
             req = parse_auth_request(form)
         except OAuthError as exc:
             return handle_authorize_error(form, exc)
+        if password_mode:
+            return await password_submit(req, form)
         user = DEMO_USERS.get(_form_str(form, "username") or "")
         if user is None:
             _log("authorize.rejected", error="unknown_user", redirected=False)
-            return _error_page("Unknown user", "Pick one of the listed demo users.", 400)
-        code = codes.issue(req, user.username)
-        query = {"code": code}
-        if req.state is not None:
-            query["state"] = req.state
-        _log(
-            "authorize.code_issued",
-            client_id=req.client_id,
-            sub=user.username,
-            redirect_origin=req.redirect_uri.removesuffix("/auth/callback"),
-        )
-        return RedirectResponse(f"{req.redirect_uri}?{urlencode(query)}", status_code=303)
+            return error_page("Unknown user", "Pick one of the listed demo users.", 400)
+        return issue_code(req, user)
 
     @app.post("/token")
     async def token(request: Request) -> Response:
@@ -481,12 +758,12 @@ def create_app(
         target = request.query_params.get("post_logout_redirect_uri")
         if not target:
             _log("logout", redirected=False)
-            return _page("Signed out", "<h1>Signed out</h1>")
+            return page("Signed out", "<h1>Signed out</h1>")
         parts = urlsplit(target)
         origin = f"{parts.scheme}://{parts.netloc}"
         if parts.username is not None or parts.password is not None or origin not in origins:
             _log("logout.rejected", reason="redirect_not_allowed")
-            return _error_page("Sign-out rejected", "That return address is not allowed.", 400)
+            return error_page("Sign-out rejected", "That return address is not allowed.", 400)
         state = request.query_params.get("state")
         if state and _OPAQUE_RE.match(state):
             separator = "&" if parts.query else "?"
@@ -494,7 +771,6 @@ def create_app(
         _log("logout", redirected=True, redirect_origin=origin)
         return RedirectResponse(target, status_code=302)
 
-    @app.post("/dev/token")
     async def dev_token(request: Request) -> Response:
         """Mint an access token without a browser, for curl and scripts."""
         try:
@@ -516,6 +792,11 @@ def create_app(
             headers={"Cache-Control": "no-store"},
         )
 
+    # A password-less token shortcut would bypass password mode entirely, so it
+    # exists only in open mode.
+    if not password_mode:
+        app.add_api_route("/dev/token", dev_token, methods=["POST"])
+
     @app.get("/healthz")
     async def healthz() -> dict[str, str]:
         return {"status": "ok"}
@@ -525,5 +806,7 @@ def create_app(
         issuer=settings.issuer_url,
         allowed_origins=list(settings.allowed_origins),
         kid=key.kid,
+        password_mode=password_mode,
+        password_users=signin_users,
     )
     return app

@@ -53,12 +53,11 @@ param webImageName string = 'insights-web'
 param webImageTag string
 
 // ---------------------------------------------------------------------------------------
-// Identity provider (a real OIDC provider; the repository's development issuer is never deployed)
+// Identity provider: a real OIDC provider, or (hosted demo only) the demonstration sign-in service
 // ---------------------------------------------------------------------------------------
 
-@description('OIDC issuer URL of the identity provider, e.g. https://login.microsoftonline.com/<tenant-id>/v2.0. Must be HTTPS.')
-@minLength(9)
-param oidcIssuer string
+@description('OIDC issuer URL of the identity provider, e.g. https://login.microsoftonline.com/<tenant-id>/v2.0. Must be HTTPS. Required unless deployDemoIssuer is true, which sets it to the demonstration sign-in service.')
+param oidcIssuer string = ''
 
 @description('Audience the API requires in access tokens.')
 @minLength(1)
@@ -67,9 +66,29 @@ param oidcAudience string = 'insights-api'
 @description('Optional explicit JWKS URL. Empty: the API discovers it from the issuer\'s openid-configuration.')
 param oidcJwksUrl string = ''
 
-@description('Client id of the SPA registered with the identity provider (public client, authorization code + PKCE, redirect <web-url>/auth/callback).')
-@minLength(1)
-param oidcClientId string
+@description('Client id of the SPA registered with the identity provider (public client, authorization code + PKCE, redirect <web-url>/auth/callback). Required unless deployDemoIssuer is true.')
+param oidcClientId string = ''
+
+// ---------------------------------------------------------------------------------------
+// Hosted demo (optional; off for anything that is not a demonstration)
+// ---------------------------------------------------------------------------------------
+
+@description('Deploy the demonstration sign-in service (issuer/ in password mode) and point the API and the SPA at it. For a hosted demo with synthetic data only: it is not a production identity provider.')
+param deployDemoIssuer bool = false
+
+@description('Repository name of the demonstration sign-in image in the registry.')
+param issuerImageName string = 'insights-issuer'
+
+@description('Tag of the demonstration sign-in image. Required when deployDemoIssuer and deployApps are true.')
+@maxLength(128)
+param issuerImageTag string = ''
+
+@secure()
+@description('Password hashes of the demo users: comma-separated username=scrypt:... pairs from `python -m dev_issuer.passwords`. Hashes only. Required when deployDemoIssuer and deployApps are true: the sign-in service is never deployed without passwords.')
+param demoUserPasswordHashes string = ''
+
+@description('Create the two demo tenants (in the migration job) and add a job that loads their synthetic data.')
+param seedDemoData bool = false
 
 // ---------------------------------------------------------------------------------------
 // Database
@@ -250,6 +269,8 @@ var names = {
   apiApp: 'ca-api-${environmentName}-${suffix}'
   webApp: 'ca-web-${environmentName}-${suffix}'
   migrationJob: 'caj-migrate-${environmentName}-${suffix}'
+  issuerApp: 'ca-issuer-${environmentName}-${suffix}'
+  seedJob: 'caj-seed-${environmentName}-${suffix}'
 }
 
 // Resource ids known before deployment; used to derive stable role assignment names.
@@ -270,6 +291,33 @@ var databaseName = 'insights'
 // A provider that needs a key runs only when its key was supplied; otherwise the offline default.
 var effectiveNarrativeProvider = empty(anthropicApiKey) ? 'stub' : narrativeProvider
 var effectiveDecisionProvider = empty(jevApiKey) ? 'deterministic' : decisionProvider
+
+// Identity provider the workloads use. Checked only in phase 2, so the foundation can be
+// deployed before the provider's values are known.
+var demoClientId = 'insights-web'
+var deployIssuerApp = deployApps && deployDemoIssuer
+var effectiveOidcIssuer = deployDemoIssuer
+  ? demoIssuerUrl
+  : (deployApps && !startsWith(oidcIssuer, 'https://')
+      ? fail('oidcIssuer must be an https:// URL unless deployDemoIssuer is true.')
+      : oidcIssuer)
+var effectiveOidcClientId = deployDemoIssuer
+  ? demoClientId
+  : (deployApps && empty(oidcClientId)
+      ? fail('oidcClientId is required unless deployDemoIssuer is true.')
+      : oidcClientId)
+// The demonstration sign-in service is never deployed without passwords or an explicit image.
+var checkedDemoPasswordHashes = deployIssuerApp && empty(demoUserPasswordHashes)
+  ? fail('demoUserPasswordHashes is required when deployDemoIssuer is true.')
+  : demoUserPasswordHashes
+var checkedIssuerImageTag = deployIssuerApp && empty(issuerImageTag)
+  ? fail('issuerImageTag is required when deployDemoIssuer is true.')
+  : issuerImageTag
+// An external app's address is <app name>.<environment default domain>. Composing the two
+// public URLs from names lets the sign-in service and the web app refer to each other
+// without a deployment cycle.
+var demoIssuerUrl = 'https://${names.issuerApp}.${containerEnv.outputs.defaultDomain}'
+var webOrigin = 'https://${names.webApp}.${containerEnv.outputs.defaultDomain}'
 
 // ---------------------------------------------------------------------------------------
 // Foundation
@@ -412,7 +460,7 @@ module api 'modules/api-app.bicep' = if (deployApps) {
     postgresFqdn: postgres.outputs.fqdn
     databaseName: postgres.outputs.databaseName
     oidc: {
-      issuer: oidcIssuer
+      issuer: effectiveOidcIssuer
       audience: oidcAudience
       jwksUrl: oidcJwksUrl
     }
@@ -449,8 +497,8 @@ module web 'modules/web-app.bicep' = if (deployApps) {
       name: identities.outputs.web.name
     }
     apiUpstream: 'http://${api!.outputs.internalFqdn}'
-    oidcAuthority: oidcIssuer
-    oidcClientId: oidcClientId
+    oidcAuthority: effectiveOidcIssuer
+    oidcClientId: effectiveOidcClientId
     minReplicas: webMinReplicas
     maxReplicas: webMaxReplicas
     resources: webResources
@@ -474,10 +522,66 @@ module migrationJob 'modules/migration-job.bicep' = if (deployApps) {
     }
     postgresFqdn: postgres.outputs.fqdn
     databaseName: postgres.outputs.databaseName
+    createDemoTenants: seedDemoData
     replicaTimeoutSeconds: 1800
     resources: {
       cpu: '0.5'
       memory: '1Gi'
+    }
+  }
+}
+
+// Hosted demo only: the demonstration sign-in service. It pulls its image with the web
+// identity, which can pull images and do nothing else.
+module issuer 'modules/issuer-app.bicep' = if (deployIssuerApp) {
+  name: 'issuer-app'
+  params: {
+    location: location
+    tags: tags
+    appName: names.issuerApp
+    environmentId: containerEnv.outputs.id
+    workloadProfileName: containerEnv.outputs.workloadProfileName
+    image: '${registry.outputs.loginServer}/${issuerImageName}:${checkedIssuerImageTag}'
+    registryServer: registry.outputs.loginServer
+    identity: {
+      id: identities.outputs.web.id
+      clientId: identities.outputs.web.clientId
+      name: identities.outputs.web.name
+    }
+    issuerUrl: demoIssuerUrl
+    webOrigin: webOrigin
+    tokenAudience: oidcAudience
+    clientId: demoClientId
+    passwordHashes: checkedDemoPasswordHashes
+    resources: {
+      cpu: '0.25'
+      memory: '0.5Gi'
+    }
+  }
+}
+
+// Hosted demo only: loads the synthetic demo data as the API identity.
+module seedJob 'modules/seed-job.bicep' = if (deployApps && seedDemoData) {
+  name: 'seed-job'
+  params: {
+    location: location
+    tags: tags
+    jobName: names.seedJob
+    environmentId: containerEnv.outputs.id
+    workloadProfileName: containerEnv.outputs.workloadProfileName
+    image: '${registry.outputs.loginServer}/${apiImageName}:${apiImageTag}'
+    registryServer: registry.outputs.loginServer
+    identity: {
+      id: identities.outputs.api.id
+      clientId: identities.outputs.api.clientId
+      name: identities.outputs.api.name
+    }
+    postgresFqdn: postgres.outputs.fqdn
+    databaseName: postgres.outputs.databaseName
+    replicaTimeoutSeconds: 1800
+    resources: {
+      cpu: '1'
+      memory: '2Gi'
     }
   }
 }
@@ -497,6 +601,12 @@ output registryLoginServer string = registry.outputs.loginServer
 
 @description('Name of the migration job (empty until deployApps = true).')
 output migrationJobName string = deployApps ? migrationJob!.outputs.name : ''
+
+@description('Public URL of the demonstration sign-in service (empty unless deployDemoIssuer and deployApps are true).')
+output demoIssuerUrl string = deployIssuerApp ? issuer!.outputs.url : ''
+
+@description('Name of the demo data job (empty unless seedDemoData and deployApps are true). Start it after the migration job.')
+output seedJobName string = deployApps && seedDemoData ? seedJob!.outputs.name : ''
 
 @description('API identity name: also its PostgreSQL role name (bootstrap-db.sql variable api_identity).')
 output apiIdentityName string = identities.outputs.api.name

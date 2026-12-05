@@ -27,11 +27,14 @@ class _Base(BaseSettings):
     model_config = SettingsConfigDict(env_ignore_empty=True, extra="ignore", frozen=True)
 
 
-class DatabaseSettings(_Base):
-    database_url: str
+class _DatabaseAuth(_Base):
     migration_database_url: str | None = None
     db_auth_mode: Literal["password", "azure_identity"] = "password"
     db_pool_size: int = Field(default=5, ge=1)
+
+
+class DatabaseSettings(_DatabaseAuth):
+    database_url: str
 
 
 class ProviderSettings(_Base):
@@ -55,8 +58,15 @@ class LoggingSettings(_Base):
         return value.upper() if isinstance(value, str) else value
 
 
-class SeedSettings(DatabaseSettings, ProviderSettings, LoggingSettings):
-    """What ``python -m insights_api.seed`` needs."""
+class SeedSettings(_DatabaseAuth, ProviderSettings, LoggingSettings):
+    """What ``python -m insights_api.seed`` needs.
+
+    Each step needs only its own connection (the seed script checks), so a job
+    that runs one step as one database identity does not have to be given the
+    other identity's URL.
+    """
+
+    database_url: str | None = None
 
 
 class Settings(DatabaseSettings, ProviderSettings, LoggingSettings):

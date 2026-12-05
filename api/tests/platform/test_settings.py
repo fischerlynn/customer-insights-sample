@@ -54,3 +54,12 @@ def test_seed_settings_do_not_need_oidc(monkeypatch: pytest.MonkeyPatch) -> None
     monkeypatch.delenv("OIDC_ISSUER", raising=False)
     monkeypatch.setenv("DATABASE_URL", REQUIRED["DATABASE_URL"])
     assert SeedSettings().database_url == REQUIRED["DATABASE_URL"]
+
+
+def test_seed_settings_accept_one_connection_only(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A job that runs one seed step is given one database identity's URL."""
+    monkeypatch.delenv("DATABASE_URL", raising=False)
+    monkeypatch.setenv("MIGRATION_DATABASE_URL", "postgresql+asyncpg://owner@h/db")
+    settings = SeedSettings()
+    assert settings.database_url is None
+    assert settings.migration_database_url == "postgresql+asyncpg://owner@h/db"

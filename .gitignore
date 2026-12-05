@@ -35,3 +35,7 @@ infra/**/*.json
 .idea/
 .DS_Store
 Thumbs.db
+
+# Hosted demo sign-in details: plaintext demo passwords live only in these local files
+*.local.md
+*.local.json

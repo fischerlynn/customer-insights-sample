@@ -8,13 +8,20 @@ pass the real privacy gate and pipeline and appear in the audit trail.
 
 - Orchard: one accepted dataset, one profile, published.
 - Harbor: one rejected dataset, one accepted dataset, one profile left validated.
+
+The two halves can run separately (``--step tenants``, ``--step data``). That
+is for deployments where each database role is a different managed identity
+and one process can sign in as only one of them: the migration job creates the
+tenants, and a job running as the API's identity loads the data.
 """
 
 from __future__ import annotations
 
+import argparse
 import asyncio
 import sys
 from dataclasses import dataclass
+from typing import Literal
 from uuid import UUID
 
 import httpx
@@ -33,6 +40,8 @@ from insights_api.synth import csv_with_identifiers, generate_transactions, to_c
 _log = get_logger("insights_api.seed")
 
 SEED_ACTOR = "seed"
+
+Step = Literal["all", "tenants", "data"]
 
 
 @dataclass(frozen=True, slots=True)
@@ -138,10 +147,10 @@ async def seed_tenant(pipeline: Pipeline, tenant: DemoTenant) -> None:
         _log.info("seed_profile_published", tenant=tenant.slug)
 
 
-async def seed(settings: SeedSettings) -> None:
+async def seed_tenants(settings: SeedSettings) -> None:
+    """Create the demo tenants. Needs the owner connection."""
     if not settings.migration_database_url:
         raise RuntimeError("MIGRATION_DATABASE_URL is required to create tenants.")
-
     owner = Database.connect(
         settings.migration_database_url, auth_mode=settings.db_auth_mode, pooled=False
     )
@@ -150,6 +159,11 @@ async def seed(settings: SeedSettings) -> None:
     finally:
         await owner.dispose()
 
+
+async def seed_data(settings: SeedSettings) -> None:
+    """Load datasets and profiles through the real pipeline. Needs the runtime connection."""
+    if not settings.database_url:
+        raise RuntimeError("DATABASE_URL is required to load the demo data.")
     runtime = Database.connect(settings.database_url, auth_mode=settings.db_auth_mode, pooled=False)
     try:
         async with httpx.AsyncClient(timeout=settings.provider_timeout_seconds) as http:
@@ -176,15 +190,38 @@ async def seed(settings: SeedSettings) -> None:
         await runtime.dispose()
 
 
-def main() -> int:
+async def seed(settings: SeedSettings, step: Step = "all") -> None:
+    if step in ("all", "tenants"):
+        await seed_tenants(settings)
+    if step in ("all", "data"):
+        await seed_data(settings)
+
+
+def parse_step(argv: list[str] | None = None) -> Step:
+    parser = argparse.ArgumentParser(
+        prog="python -m insights_api.seed", description="Seed the two demo tenants."
+    )
+    parser.add_argument(
+        "--step",
+        choices=("all", "tenants", "data"),
+        default="all",
+        help="all (default): tenants, then data. tenants: create the tenants with the owner "
+        "connection. data: load datasets and profiles with the runtime connection.",
+    )
+    step: Step = parser.parse_args(argv).step
+    return step
+
+
+def main(argv: list[str] | None = None) -> int:
+    step = parse_step(argv)
     settings = SeedSettings()
     configure_logging(settings.log_level, settings.log_format)
     try:
-        asyncio.run(seed(settings))
+        asyncio.run(seed(settings, step))
     except Exception:
-        _log.exception("seed_failed")
+        _log.exception("seed_failed", step=step)
         return 1
-    _log.info("seed_complete")
+    _log.info("seed_complete", step=step)
     return 0
 
 

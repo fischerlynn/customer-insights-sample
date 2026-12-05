@@ -187,6 +187,8 @@ async def test_picker_lists_every_demo_user_and_warns(
     for username in DEMO_USERS:
         assert f'data-testid="demo-user-{username}"' in page.text
     assert "Do not deploy" in page.text
+    assert "anyone can sign in as anyone" in page.text
+    assert 'type="password"' not in page.text
     assert "<script" not in page.text
     assert "default-src 'none'" in page.headers["content-security-policy"]
 

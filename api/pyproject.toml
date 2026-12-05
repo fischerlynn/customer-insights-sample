@@ -25,7 +25,8 @@ dependencies = [
 # The real narrative provider. Not needed for the default offline stub.
 anthropic = ["anthropic>=0.40"]
 # Passwordless database sign-in with Microsoft Entra (DB_AUTH_MODE=azure_identity).
-azure = ["azure-identity>=1.19"]
+# aiohttp is the HTTP transport azure-identity's async credentials use.
+azure = ["azure-identity>=1.19", "aiohttp>=3.10"]
 
 [dependency-groups]
 dev = [

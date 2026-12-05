@@ -35,6 +35,9 @@ param postgresFqdn string
 @description('Application database name.')
 param databaseName string
 
+@description('Hosted demo only: after migrating, also create the two demo tenants. Tenants are written with the schema owner\'s identity, which only this job holds.')
+param createDemoTenants bool
+
 @description('Seconds one execution may run before it is stopped.')
 @minValue(60)
 @maxValue(7200)
@@ -79,13 +82,10 @@ resource job 'Microsoft.App/jobs@2026-07-01' = {
         {
           name: 'migrate'
           image: image
-          command: [
-            'alembic'
-          ]
-          args: [
-            'upgrade'
-            'head'
-          ]
+          command: createDemoTenants ? ['/bin/sh', '-c'] : ['alembic']
+          args: createDemoTenants
+            ? ['alembic upgrade head && python -m insights_api.seed --step tenants']
+            : ['upgrade', 'head']
           resources: {
             cpu: json(resources.cpu)
             memory: resources.memory
