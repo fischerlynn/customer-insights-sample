@@ -333,7 +333,7 @@ docker run --rm -v "$PWD:/repo" -w /repo mcr.microsoft.com/azure-cli:latest sh i
 
 ## What was and was not verified
 
-Run locally, in containers, on a freshly created database:
+Run locally, in containers, on a freshly created database, unless the row says otherwise:
 
 | What | Result |
 |---|---|
@@ -345,6 +345,7 @@ Run locally, in containers, on a freshly created database:
 | End to end: Playwright (Chromium) against the running stack | 4 passed |
 | Bicep: build and lint of `main.bicep`, every module and the parameter file | Clean |
 | GitHub Actions workflow: `actionlint` | Clean |
+| GitHub Actions workflow: run on GitHub-hosted runners | All five jobs pass. The API job reports 180 passed and 1 skipped: the live Jev test, because CI holds no key |
 | Jev as the decision provider through the running API | Summary accepted with the fourth check performed by Jev; with `stub_unfaithful` the summary was rejected and the template shown |
 
 Not verified, and why:
@@ -357,8 +358,6 @@ Not verified, and why:
 - **The Anthropic provider against the real API.** No key was available. It is covered by
   tests with a mocked HTTP transport, so the request shape and error handling are tested
   but a real response has never been seen.
-- **The GitHub Actions workflow.** It passes `actionlint` and runs the same commands as
-  above, but it has never executed, because the repository has not been pushed.
 - **Load, concurrency at scale and browsers other than Chromium.**
 
 ## What I would do next for production
