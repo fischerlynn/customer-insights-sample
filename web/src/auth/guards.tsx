@@ -23,7 +23,18 @@ export function RequireAuth({ children }: { children: ReactNode }) {
 export function RequireAdmin({ children }: { children: ReactNode }) {
   const me = useMe();
   if (me.isPending) return <Loading label="Checking your role…" />;
-  if (me.isError) return <ErrorView error={me.error} context="Your account could not be loaded" />;
+  if (me.isError) {
+    return (
+      <ErrorView
+        error={me.error}
+        context="Your account could not be loaded"
+        onRetry={() => {
+          void me.refetch();
+        }}
+        asPage
+      />
+    );
+  }
   if (!me.data.roles.includes("admin")) {
     return (
       <section className="state state--empty" aria-labelledby="forbidden-heading">

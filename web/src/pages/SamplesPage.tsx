@@ -76,7 +76,13 @@ export function SamplesPage() {
         {samples.isPending ? (
           <Loading label="Loading sample files…" />
         ) : samples.isError ? (
-          <ErrorView error={samples.error} context="Sample files could not be loaded" />
+          <ErrorView
+            error={samples.error}
+            context="Sample files could not be loaded"
+            onRetry={() => {
+              void samples.refetch();
+            }}
+          />
         ) : (
           <ul className="sample-list" aria-label="Sample files">
             {samples.data.items.map((sample) => (

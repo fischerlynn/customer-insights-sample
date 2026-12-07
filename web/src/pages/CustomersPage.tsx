@@ -164,7 +164,15 @@ export function CustomersPage() {
       {customers.isPending ? (
         <Loading label="Loading customers…" />
       ) : customers.isError ? (
-        <ErrorView error={customers.error} context="Customers could not be loaded" />
+        <ErrorView
+          error={customers.error}
+          context="Customers could not be loaded"
+          onRetry={() => {
+            void customers.refetch();
+          }}
+          back={{ to: "/profiles", label: "Profiles" }}
+          subject="profile"
+        />
       ) : customers.data.items.length === 0 ? (
         <Empty title={q ? `No customer refs contain “${q}”` : "No customers match these filters"}>
           <p>Try a shorter search or another segment.</p>

@@ -3,6 +3,12 @@ import { useUploadDataset } from "../api/hooks";
 import { GateReportView } from "./GateReportView";
 import { ErrorView } from "./States";
 
+/** The columns an upload must have, in the order the privacy gate expects them. */
+const REQUIRED_COLUMNS = ["customer_ref", "occurred_at", "amount", "category", "channel"] as const;
+
+const FIX_AND_RETRY =
+  `A file needs exactly these columns: ${REQUIRED_COLUMNS.join(", ")}. Fix the file and upload it again.`;
+
 /** Admin-only CSV upload. The response always carries the privacy gate's report. */
 export function UploadForm() {
   const upload = useUploadDataset();
@@ -66,13 +72,19 @@ export function UploadForm() {
           <code>amount</code>, <code>category</code>, <code>channel</code>. Any other column is refused.
         </p>
       </form>
-      {upload.isError ? <ErrorView error={upload.error} context="Upload failed" /> : null}
+      {upload.isError ? (
+        <ErrorView error={upload.error} context="Upload failed" fixHint={<p>{FIX_AND_RETRY}</p>} />
+      ) : null}
       {upload.data ? (
         <div className="upload__result" role="status">
           <p className="upload__result-title">
-            {upload.data.status === "accepted"
-              ? `“${upload.data.name}” was accepted.`
-              : `“${upload.data.name}” was rejected. No rows were stored.`}
+            {upload.data.status === "accepted" ? (
+              `“${upload.data.name}” was accepted.`
+            ) : (
+              <>
+                <span>{`“${upload.data.name}” was rejected. No rows were stored.`}</span> <span>{FIX_AND_RETRY}</span>
+              </>
+            )}
           </p>
           <GateReportView report={upload.data.gate_report} />
         </div>
