@@ -302,6 +302,11 @@ code {
   outline: none;
 }
 
+/* Headings and records that focus is moved to (tabindex -1) are not controls: no focus ring. */
+:is(h1, h2, h3, h4, li, section, article)[tabindex="-1"]:focus {
+  outline: none;
+}
+
 .page__title {
   font-size: var(--step-3);
   margin-bottom: var(--space-5);
@@ -1116,7 +1121,19 @@ code {
   display: block;
   margin-top: var(--space-1);
   font-size: var(--step--1);
-  overflow-wrap: anywhere;
+  overflow-wrap: normal;
+  word-break: normal;
+  hyphens: none;
+}
+
+/* The card is narrow: the meter sits above the figure so the table fits inside it. */
+.versus .meter {
+  display: block;
+  margin: 0 0 var(--space-1) auto;
+}
+
+.versus th .tier {
+  margin-bottom: var(--space-1);
 }
 
 .versus__used {
@@ -1590,6 +1607,11 @@ code {
   padding: 0 var(--space-5) var(--space-4);
 }
 
+.guide__brief {
+  display: none;
+}
+
+.guide__brief,
 .guide__intro,
 .guide__caveat,
 .guide__role-note {
@@ -1712,37 +1734,38 @@ code {
 }
 
 /*
- * Narrow screens: the open guide stays above the page but only as tall as one step card; its
- * intro and steps scroll sideways inside its own box, so the page's heading stays in view.
+ * Narrow screens: the open guide stays above the page in a box of limited height whose steps
+ * run top to bottom and scroll vertically inside it, so the page's heading stays in view.
  */
 @media (max-width: 63.999rem) {
   .guide[data-expanded="true"] .guide__body {
-    display: flex;
-    align-items: stretch;
-    gap: var(--space-3);
-    position: relative;
-    overflow-x: auto;
-    overscroll-behavior-x: contain;
-    scroll-snap-type: x proximity;
-    padding-bottom: var(--space-3);
+    max-height: min(22rem, 45vh);
+    overflow-x: hidden;
+    overflow-y: auto;
+    overscroll-behavior-y: contain;
+    padding-top: var(--space-1);
   }
 
-  .guide[data-expanded="true"] .guide__body > *,
-  .guide[data-expanded="true"] .guide-step {
-    flex: 0 0 min(20rem, 78vw);
-    margin: 0;
-    scroll-snap-align: start;
+  .guide[data-expanded="true"] .guide__body [data-out-of-view] {
+    opacity: 0;
   }
 
-  .guide[data-expanded="true"] .guide__steps {
-    display: flex;
-    flex: 0 0 auto;
-    gap: var(--space-3);
+  /* The full intro would take the room of the first step: a one-line version stands in for it. */
+  .guide[data-expanded="true"] .guide__brief {
+    display: block;
   }
 
-  .guide[data-expanded="true"] .guide__clear {
-    flex: 0 0 auto;
-    align-self: center;
+  .guide[data-expanded="true"] .guide__intro,
+  .guide[data-expanded="true"] .guide__caveat {
+    display: none;
+  }
+}
+
+@media (max-width: 36rem) {
+  .guide__head,
+  .guide__body {
+    padding-left: var(--space-4);
+    padding-right: var(--space-4);
   }
 }
 

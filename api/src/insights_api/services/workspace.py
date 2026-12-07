@@ -8,8 +8,11 @@ reset itself is the next entry in an unbroken chain.
 Restoring the demo data builds a profile, so it spends decision-model calls
 like any build. Before loading anything it checks that its worst case fits
 today's allowance (``services.decision_budget``) and refuses with 429
-otherwise. If loading fails part-way, whatever it loaded is removed again, so
-the workspace is either fully restored or empty.
+otherwise. If loading fails part-way, what that restore loaded (rows written
+by the seed actor that were not there when it began) is removed again; anything
+another admin added meanwhile is kept. Only one restore runs per workspace at a
+time: a transaction-scoped advisory lock is held for the whole restore, and a
+second request is refused with 409 instead of waiting.
 """
 
 from __future__ import annotations
@@ -18,7 +21,7 @@ from dataclasses import dataclass
 from uuid import UUID
 
 import anyio
-from sqlalchemy import Select, delete, func, select
+from sqlalchemy import Select, delete, func, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from insights_api.auth import Principal
@@ -34,7 +37,7 @@ from insights_api.schemas import (
     WorkspaceResetOut,
     WorkspaceRestoreOut,
 )
-from insights_api.seed import Pipeline, find_demo_tenant, load_demo_data
+from insights_api.seed import SEED_ACTOR, Pipeline, find_demo_tenant, load_demo_data
 from insights_api.services import audit, decision_budget
 from insights_api.services.builds import short_error
 from insights_api.services.decision_budget import decision_calls_today
@@ -47,6 +50,13 @@ RESTORE_ROLLED_BACK_ACTION = "workspace.restore_rolled_back"
 
 # A restore builds one profile for the caller's demo tenant (seed.seed_tenant).
 RESTORE_BUILDS = 1
+
+# Its own key space, so it never collides with the audit chain's per-tenant lock.
+_TRY_LOCK_RESTORE = text("SELECT pg_try_advisory_xact_lock(hashtextextended(:key, 0))")
+
+
+class RestoreInProgressError(ConflictError):
+    pass
 
 
 class ConfirmationMismatchError(AppError):
@@ -186,6 +196,33 @@ async def restore_demo(
     case does not fit today's decision-model allowance.
     """
     tenant_id = principal.tenant_id
+    # The lock lives as long as this transaction, which only holds it.
+    async with database.tenant_session(tenant_id) as lock_session:
+        if not await lock_session.scalar(
+            _TRY_LOCK_RESTORE, {"key": f"workspace-restore:{tenant_id}"}
+        ):
+            raise RestoreInProgressError(
+                "The demo data is already being restored in this workspace. "
+                "Wait for that restore to finish."
+            )
+        return await _restore_locked(
+            database,
+            principal,
+            provider=provider,
+            decision_model=decision_model,
+            decision_daily_limit=decision_daily_limit,
+        )
+
+
+async def _restore_locked(
+    database: Database,
+    principal: Principal,
+    *,
+    provider: NarrativeProvider,
+    decision_model: DecisionModel,
+    decision_daily_limit: int,
+) -> WorkspaceRestoreOut:
+    tenant_id = principal.tenant_id
     async with database.tenant_session(tenant_id) as session:
         tenant = await _tenant(session, tenant_id)
         demo = find_demo_tenant(tenant_id)
@@ -209,6 +246,7 @@ async def restore_demo(
                 resource=f"tenant:{tenant_id}",
                 detail=check.detail(),
             )
+        before = await _seed_rows(session, tenant_id)
     # Raised outside the transaction, so the refusal's audit entry is kept.
     if not check.allowed:
         raise check.refusal()
@@ -223,7 +261,7 @@ async def restore_demo(
         await load_demo_data(pipeline, (demo,))
     except BaseException as exc:
         with anyio.CancelScope(shield=True):
-            await _roll_back_restore(database, principal, exc)
+            await _roll_back_restore(database, principal, before, exc)
         raise
 
     async with database.tenant_session(tenant_id) as session:
@@ -240,12 +278,88 @@ async def restore_demo(
     return restored
 
 
-async def _roll_back_restore(database: Database, principal: Principal, exc: BaseException) -> None:
-    """Remove what a failed restore loaded, so the workspace is left empty. Never raises."""
+@dataclass(frozen=True, slots=True)
+class _SeedRows:
+    datasets: frozenset[UUID]
+    profiles: frozenset[UUID]
+    builds: frozenset[UUID]
+
+
+async def _ids(session: AsyncSession, query: Select[UUID]) -> frozenset[UUID]:
+    return frozenset(await session.scalars(query))
+
+
+async def _seed_rows(session: AsyncSession, tenant_id: UUID) -> _SeedRows:
+    """The tenant's rows written by the seed actor, which is who a restore loads as."""
+    return _SeedRows(
+        datasets=await _ids(
+            session,
+            select(Dataset.id).where(
+                Dataset.tenant_id == tenant_id, Dataset.uploaded_by == SEED_ACTOR
+            ),
+        ),
+        profiles=await _ids(
+            session,
+            select(Profile.id).where(
+                Profile.tenant_id == tenant_id, Profile.created_by == SEED_ACTOR
+            ),
+        ),
+        builds=await _ids(
+            session,
+            select(Build.id).where(Build.tenant_id == tenant_id, Build.started_by == SEED_ACTOR),
+        ),
+    )
+
+
+async def _delete_restored(
+    session: AsyncSession, tenant_id: UUID, before: _SeedRows
+) -> WorkspaceDeletedOut:
+    """Delete the seed rows that appeared since ``before``; nobody else's rows.
+
+    A loaded dataset that another admin has meanwhile built from is kept, since
+    their profile or build still refers to it.
+    """
+    now = await _seed_rows(session, tenant_id)
+    builds = now.builds - before.builds
+    profiles = now.profiles - before.profiles
+    datasets = now.datasets - before.datasets
+    if builds:
+        await session.execute(
+            delete(Build).where(Build.tenant_id == tenant_id, Build.id.in_(builds))
+        )
+    if profiles:
+        await session.execute(
+            delete(Profile).where(Profile.tenant_id == tenant_id, Profile.id.in_(profiles))
+        )
+    used_by_profiles = select(Profile.dataset_id).where(Profile.tenant_id == tenant_id)
+    used_by_builds = select(Build.dataset_id).where(Build.tenant_id == tenant_id)
+    datasets -= await _ids(session, used_by_profiles) | await _ids(session, used_by_builds)
+    transactions = 0
+    if datasets:
+        rows = select(func.count()).select_from(Transaction)
+        transactions = await _count(
+            session,
+            rows.where(Transaction.tenant_id == tenant_id, Transaction.dataset_id.in_(datasets)),
+        )
+        await session.execute(
+            delete(Dataset).where(Dataset.tenant_id == tenant_id, Dataset.id.in_(datasets))
+        )
+    return WorkspaceDeletedOut(
+        datasets=len(datasets),
+        transactions=transactions,
+        profiles=len(profiles),
+        builds=len(builds),
+    )
+
+
+async def _roll_back_restore(
+    database: Database, principal: Principal, before: _SeedRows, exc: BaseException
+) -> None:
+    """Remove what a failed restore loaded and nothing else. Never raises."""
     tenant_id = principal.tenant_id
     try:
         async with database.tenant_session(tenant_id) as session:
-            deleted = await _delete_all(session, tenant_id)
+            deleted = await _delete_restored(session, tenant_id, before)
             await audit.append(
                 session,
                 tenant_id=tenant_id,

@@ -269,25 +269,32 @@ async def build_and_store(
     recorder = await start_build(database, principal, dataset_id, build_id or uuid.uuid4())
     counting = CountingDecisionModel(decision_model)
     spent = _SpentCalls()
+    # Held from the allowance check until this build's calls are audited.
+    limited = decision_model.tier is Tier.DECISION and decision_daily_limit > 0
     try:
-        return await _run_build(
-            database,
-            principal,
-            dataset_id,
-            recorder,
-            provider=provider,
-            decision_model=counting,
-            params=params or ProfileParams(),
-            decision_daily_limit=decision_daily_limit,
-            spent=spent,
-        )
+        async with decision_budget.spending(database, principal.tenant_id, enabled=limited):
+            try:
+                return await _run_build(
+                    database,
+                    principal,
+                    dataset_id,
+                    recorder,
+                    provider=provider,
+                    decision_model=counting,
+                    params=params or ProfileParams(),
+                    decision_daily_limit=decision_daily_limit,
+                    spent=spent,
+                )
+            except BaseException as exc:
+                if not spent.audited and counting.calls > 0:
+                    with anyio.CancelScope(shield=True):
+                        await _audit_failed_build_calls(
+                            database, principal, dataset_id, recorder.build_id, counting.calls, exc
+                        )
+                raise
     except BaseException as exc:
         with anyio.CancelScope(shield=True):
             await recorder.fail(exc, counting.calls)
-            if not spent.audited and counting.calls > 0:
-                await _audit_failed_build_calls(
-                    database, principal, dataset_id, recorder.build_id, counting.calls, exc
-                )
         raise
 
 

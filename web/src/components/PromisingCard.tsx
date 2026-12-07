@@ -10,6 +10,30 @@ interface PromisingCardProps {
   onCite: (evidenceId: string) => void;
 }
 
+const METHOD_NAMES: Readonly<Record<string, string>> = {
+  recency_frequency_spend_rule: "Rule: recency, frequency and spend",
+  logistic_regression: "Learned model: logistic regression",
+};
+
+/** A method's name in plain words; an unknown one keeps its raw name, breakable only at its underscores. */
+function methodName(role: string, name: string) {
+  const known = METHOD_NAMES[name];
+  if (known !== undefined) return known;
+  const parts = name.split("_");
+  return (
+    <>
+      {role}:{" "}
+      {parts.map((part, index) => (
+        <span key={`${String(index)}-${part}`}>
+          {index > 0 ? "_" : null}
+          {part}
+          {index < parts.length - 1 ? <wbr /> : null}
+        </span>
+      ))}
+    </>
+  );
+}
+
 /** The model's precision gain as a fraction of the rule's, as the API's rule (model_margin) defines it. */
 function relativeGain(promising: Promising): number {
   const rule = promising.baseline.precision_at_k;
@@ -71,9 +95,7 @@ export function PromisingCard({ promising, index, onCite }: PromisingCardProps) 
               <th scope="row">
                 <TierBadge tier={row.tier} />
                 {row.key === usedKey ? <strong className="versus__used">In use</strong> : null}
-                <span className="versus__name">
-                  {row.role}: {row.name}
-                </span>
+                <span className="versus__name">{methodName(row.role, row.name)}</span>
               </th>
               <td className="num">
                 <span className="meter" aria-hidden="true">
