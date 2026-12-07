@@ -27,8 +27,8 @@ import {
 // A first-time visitor follows the demo guide, as each demo account, in the order the panel
 // prints its steps and through each step's own "Take me there" link, doing only what the
 // step's text says. What does not work for that account is recorded, not fixed.
-// The browsers part (projects browsers-firefox and browsers-webkit) runs this same walk as
-// orchard-admin only, recording into $WALK_OUT/browsers/ with the browser in each file name.
+// The browsers part runs this same walk as orchard-admin only in WebKit (browsers-webkit), and
+// firefox.spec.ts in Firefox, recording into $WALK_OUT/browsers/ with the browser in each file name.
 
 const ACCOUNTS: readonly DemoUser[] = ["orchard-analyst", "orchard-admin", "harbor-analyst", "harbor-admin"];
 /** The user of the other tenant with the same role, for the step that says to switch tenant. */
