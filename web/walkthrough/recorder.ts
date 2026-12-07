@@ -167,6 +167,16 @@ export interface Displayed {
     rate_all: string;
   };
   windows: { built: string; tested: string };
+  /** The model-versus-rule card. */
+  promising: {
+    in_use: string;
+    statement: string;
+    reason: string;
+    caption: string;
+    rule_precision: string;
+    model_precision: string;
+    model_brier: string;
+  };
 }
 
 /**

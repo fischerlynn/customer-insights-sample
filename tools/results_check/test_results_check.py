@@ -18,6 +18,10 @@ Holdout traits: the first three at lift 10 by key: app majority, early breadth, 
 Holdout spend: c000-c004 $100 each (c000's at exactly the cutoff), c010 $500, 94 customers $0. The 90th
 percentile is at rank 89.1 of 0..99, between two zeros, so 0; high value = spend > 0: 6 customers.
 Rates 5/10 and 6/100, lift 8.333.
+Model versus rule: the customers who first bought at most 120 days before the cutoff are B, 30, so k = 3; only c010
+of them is high value. Every B has one $50 order, so recency alone orders them: c039, then c010 and c011 on
+reference order; the rule finds 1 of 3. At the earlier snapshot, 2024-07-05, nobody is recent (C first bought 126
+days before), so no model is fitted: 0 of 3, which is 100% below the rule.
 """
 
 from __future__ import annotations
@@ -84,6 +88,9 @@ EARLY_REPEAT = "Bought 2 or more times in their first 30 days"
 HOLDOUT_LABEL = "Customers matching at least 2 of the top 3 traits before the cutoff, compared with everyone, on the following 180 days"
 
 
+COMPARISON_LABEL = "Promising-customer scorers compared on customers with at most 120 days of history: model vs rule, precision at k"
+
+
 def fixture_displayed() -> dict[str, Any]:
     top = ("100.0%", "10.0%", "×10.00", "10", "10")
     return {
@@ -93,7 +100,7 @@ def fixture_displayed() -> dict[str, Any]:
         "export": "export-orchard-admin-1.csv",
         "summary": {
             "source": "template",
-            "validation": "Validation passed",
+            "validation": "Validation passed (4 of 4 checks passed)",
             "notice": None,
             "sentences": [
                 {"text": "10 customers make up the most valuable top 10%.", "evidence": [1]},
@@ -114,7 +121,13 @@ def fixture_displayed() -> dict[str, Any]:
             {"number": 4, "label": "Average order above the median of all customers", "kind": "Trait", "n": "10",
              "suppressed": False, "values": {"Lift": "2.5", "Threshold": "1,000", "N all": "40"}},
             {"number": 5, "label": "Bought through 2 or more channels", "kind": "Trait", "n": None, "suppressed": True, "values": {}},
+            {"number": 6, "label": COMPARISON_LABEL, "kind": "Model comparison", "n": "30", "suppressed": False,
+             "values": {"K": "3", "Method": "computed", "Evaluated customers": "30", "High value customers": "1",
+                        "Trained on customers": "0", "Baseline precision at k": "0.333", "Challenger precision at k": "0",
+                        "Relative gain": "-1", "Margin required": "0.1"}},
         ],
+        "promising": {"in_use": "rule", "caption": "Precision at 3 on a later snapshot, 30 customers evaluated",
+                      "rule_precision": "33.3%", "model_precision": "0.0%", "model_brier": "—"},
         "cohort": {"valuable": "10", "total": "100", "share": "10.0%"},
         "traits": [
             row("Placed most orders through the app channel", *top),
@@ -287,7 +300,7 @@ class ComparisonTest(FixtureTest):
 
     def test_number_without_counterpart_is_unchecked(self) -> None:
         shown = fixture_displayed()
-        shown["evidence"].append({"number": 6, "label": "Scorers compared on 120 days", "kind": "Model comparison",
+        shown["evidence"].append({"number": 7, "label": "Something new over 120 days", "kind": "Something new",
                                   "n": "37", "suppressed": False, "values": {"K": "4", "Method": "rule"}})
         code, out = self.check(shown)
         self.assertEqual(code, 0)

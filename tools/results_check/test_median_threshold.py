@@ -11,6 +11,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import check_results  # noqa: E402
+from comparison import compare  # noqa: E402
 from test_results_check import fixture_purchases  # noqa: E402
 
 from recalc import recalculate  # noqa: E402
@@ -37,13 +38,14 @@ class MedianThresholdTest(unittest.TestCase):
 
     def test_only_the_average_order_trait_uses_two_decimals(self) -> None:
         result = recalculate(fixture_purchases())
+        comparison = compare(fixture_purchases(), result.cutoff)
         by_key = {t.key: t for t in result.traits}
         high = replace(by_key["high_aov"], threshold=MEDIAN)
         result = replace(result, traits_by_label={**result.traits_by_label, high.label: high})
-        expected, _, _ = check_results.evidence_expectations({"kind": "Trait", "label": high.label}, result)
+        expected, _, _ = check_results.evidence_expectations({"kind": "Trait", "label": high.label}, result, comparison)
         self.assertEqual(expected["Threshold"], (MEDIAN, "median"))
         other = by_key["multi_category"]
-        expected, _, _ = check_results.evidence_expectations({"kind": "Trait", "label": other.label}, result)
+        expected, _, _ = check_results.evidence_expectations({"kind": "Trait", "label": other.label}, result, comparison)
         self.assertEqual(expected["Threshold"][1], "value")
 
 

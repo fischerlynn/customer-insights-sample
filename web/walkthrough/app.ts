@@ -134,6 +134,18 @@ export async function readProfile(page: Page, account: string): Promise<Displaye
       rate_all: facts["Outcome rate, everyone"] ?? "",
     };
 
+    const card = document.querySelector("section.gate[data-method]");
+    const [rule, model] = Array.from(card?.querySelectorAll("table.versus tbody tr") ?? []);
+    const promising = {
+      in_use: rule?.hasAttribute("data-used") ? "rule" : model?.hasAttribute("data-used") ? "model" : "",
+      statement: text(card?.querySelector(".gate__statement")),
+      reason: text(card?.querySelector(".panel__sub")),
+      caption: text(card?.querySelector("table.versus caption")),
+      rule_precision: text(rule?.querySelectorAll("td")[0]),
+      model_precision: text(model?.querySelectorAll("td")[0]),
+      model_brier: text(model?.querySelectorAll("td")[1]),
+    };
+
     return {
       dataset: text(document.querySelector(".profile-head h1")),
       status: text(document.querySelector(".profile-head .pill")),
@@ -151,6 +163,7 @@ export async function readProfile(page: Page, account: string): Promise<Displaye
         built: text(document.querySelector('[data-window="built"] .windows__range')),
         tested: text(document.querySelector('[data-window="tested"] .windows__range')),
       },
+      promising,
     };
   });
   return { account, export: null, ...shown };

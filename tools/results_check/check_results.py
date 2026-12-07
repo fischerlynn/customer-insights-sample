@@ -3,7 +3,7 @@
 Usage: python tools/results_check/check_results.py <WALK_OUT folder>
 
 Reads every displayed-*.json below the folder that names an export, recalculates the profile from that CSV
-(see recalc.py; the product's analytics code is never used) and prints one line per comparison:
+(see recalc.py and comparison.py; the product's analytics code is never used) and prints one line per comparison:
 
     MATCH|DIFFER|UNCHECKED <file> <field>: shown <text>, recalculated <value>
 
@@ -25,6 +25,7 @@ from typing import Any
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
+from comparison import MARGIN, MIN_EVALUATED, RECENT_TENURE, Comparison, compare  # noqa: E402
 from recalc import (  # noqa: E402
     HOLDOUT_DAYS,
     HOLDOUT_MIN_MATCHES,
@@ -46,6 +47,8 @@ TRAIT_NUMBERS = ("share_valuable", "share_all", "lift", "n_valuable", "n_all")
 NUMBER = re.compile(r"(?<![\w.])(\d{1,3}(?:,\d{3})+|\d+)(\.\d+)?(%?)")
 SPACES = re.compile(r"[\s\u00a0\u202f]+")
 WITHHELD = "withheld: no number may be shown"
+# The README's "four checks on the written summary".
+SUMMARY_CHECKS = 4
 
 
 @dataclass(frozen=True, slots=True)
@@ -207,7 +210,9 @@ def check_windows(c: Comparer, shown: dict[str, Any], result: Result) -> None:
 Expected = dict[str, tuple[Fraction | int, str]]
 
 
-def evidence_expectations(record: dict[str, Any], result: Result) -> tuple[Expected, int | None, str | None]:
+def evidence_expectations(
+    record: dict[str, Any], result: Result, comparison: Comparison
+) -> tuple[Expected, int | None, str | None]:
     """Each evidence value's recalculated counterpart {name: (value, kind)}, the expected n and `Passed` text."""
     kind = record.get("kind")
     if kind == "Cohort":
@@ -245,10 +250,30 @@ def evidence_expectations(record: dict[str, Any], result: Result) -> tuple[Expec
             "Valuable customers": (trait.valuable, "count"),
         }
         return values, trait.n_valuable, None
+    if kind == "Model comparison":
+        scores: Expected = {
+            "K": (comparison.k, "count"),
+            "Evaluated customers": (comparison.evaluated, "count"),
+            "High value customers": (comparison.high_value, "count"),
+            "Trained on customers": (comparison.trained_on, "count"),
+            "Baseline precision at k": (comparison.rule_precision, "value"),
+            "Challenger precision at k": (comparison.model_precision, "value"),
+            "Relative gain": (comparison.gain, "value"),
+            "Margin required": (MARGIN, "value"),
+        }
+        if comparison.brier is not None:
+            scores["Challenger brier"] = (Fraction(comparison.brier), "value")
+        return scores, comparison.evaluated, None
     return {}, None, None
 
 
-def check_evidence(c: Comparer, records: list[dict[str, Any]], rows: list[dict[str, Any]], result: Result) -> None:
+def check_evidence(
+    c: Comparer,
+    records: list[dict[str, Any]],
+    rows: list[dict[str, Any]],
+    result: Result,
+    comparison: Comparison,
+) -> None:
     row_labels = {str(row.get("label", "")) for row in rows}
     for index, record in enumerate(records):
         label = str(record.get("label", ""))
@@ -274,20 +299,71 @@ def check_evidence(c: Comparer, records: list[dict[str, Any]], rows: list[dict[s
             if numbers:
                 same = numbers == [Fraction(HOLDOUT_MIN_MATCHES), Fraction(HOLDOUT_TRAITS), Fraction(HOLDOUT_DAYS)]
                 c.add(MATCH if same else DIFFER, f"{where}.label", label, wanted)
+        elif kind == "Model comparison":
+            same = label_numbers(label) == [Fraction(RECENT_TENURE.days)]
+            c.add(MATCH if same else DIFFER, f"{where}.label", label, f"{RECENT_TENURE.days} days of history")
+            hidden = comparison.evaluated < MIN_EVALUATED
+            c.text(f"{where}.suppressed", "yes" if record.get("suppressed") else "no", "yes" if hidden else "no")
+            if hidden or record.get("suppressed"):
+                for name, value in [("n", record.get("n")), *(record.get("values") or {}).items()]:
+                    if value is not None:
+                        c.add(DIFFER, f"{where}.{name}", value, WITHHELD)
+                continue
         else:
             for number in NUMBER.findall(label):
                 c.unchecked(f"{where}.label", "".join(number))
-        values, n, passed = evidence_expectations(record, result)
+        values, n, passed = evidence_expectations(record, result, comparison)
         if record.get("n") is not None:
             c.number(f"{where}.n", record.get("n"), n, "count")
         for name, value in (record.get("values") or {}).items():
             if name == "Passed" and passed is not None:
                 c.text(f"{where}.{name}", value, passed)
+            elif name == "Method" and kind == "Model comparison":
+                c.text(f"{where}.{name}", value, "learned" if comparison.learned else "computed")
             elif name in values:
                 expected, value_kind = values[name]
                 c.number(f"{where}.{name}", value, expected, value_kind)
             elif parse_number(value) is not None:
                 c.unchecked(f"{where}.{name}", value)
+
+
+def check_promising(c: Comparer, shown: dict[str, Any], comparison: Comparison) -> None:
+    """The model-versus-rule card: which one is in use, both scores, and the sentences that explain the choice."""
+    learned = comparison.learned
+    margin = f"{fixed(MARGIN * 100, 0)}%"
+    c.text("promising.in_use", shown.get("in_use"), "model" if learned else "rule")
+    c.text(
+        "promising.caption",
+        shown.get("caption"),
+        f"Precision at {comparison.k:,} on a later snapshot, {comparison.evaluated:,} customers evaluated",
+    )
+    c.number("promising.rule_precision", shown.get("rule_precision"), comparison.rule_precision, "share")
+    c.number("promising.model_precision", shown.get("model_precision"), comparison.model_precision, "share")
+    if comparison.brier is None:
+        c.text("promising.model_brier", shown.get("model_brier"), "—")
+        return
+    c.number("promising.model_brier", shown.get("model_brier"), Fraction(comparison.brier), "value")
+    percent = fixed(abs(comparison.gain) * 100, 0)
+    change = "the same as the rule's" if percent == "0" else (
+        f"{percent}% {'higher' if comparison.gain > 0 else 'lower'} than the rule's"
+    )
+    c.text(
+        "promising.statement",
+        shown.get("statement"),
+        f"The learned model is used. Its precision was {change}, clearing the required margin of "
+        f"at least {margin} higher than the rule's."
+        if learned
+        else f"The rule is used. The learned model's precision was {change}, short of the required margin of "
+        f"at least {margin} higher than the rule's, so it did not earn its place.",
+    )
+    sign = "-" if comparison.gain < 0 and percent != "0" else "+"
+    ending = (
+        f"it clears the required {margin} margin, so the model is used."
+        if learned
+        else f"it does not clear the required {margin} margin, so the simpler rule is used."
+    )
+    model, rule = fixed(comparison.model_precision, 2), fixed(comparison.rule_precision, 2)
+    c.text("promising.reason", shown.get("reason"), f"Model precision {model} vs rule {rule} ({sign}{percent}%); {ending}")
 
 
 def candidates(record: dict[str, Any]) -> list[Fraction]:
@@ -324,8 +400,13 @@ def check_summary(c: Comparer, summary: dict[str, Any], records: list[dict[str, 
                 c.add(DIFFER, where, shown, f"not in the cited evidence ({cites})")
             else:
                 c.add(MATCH, where, shown, f"rounds from {float(source):g} in evidence {cites}")
-    for number in NUMBER.findall(str(summary.get("validation") or "")):
-        c.unchecked("summary.validation", "".join(number))
+    validation = str(summary.get("validation") or "")
+    if NUMBER.search(validation):
+        if validation.startswith("Validation passed"):
+            wanted = f"Validation passed ({SUMMARY_CHECKS} of {SUMMARY_CHECKS} checks passed)"
+            c.text("summary.validation", validation, wanted)
+        else:
+            c.unchecked("summary.validation", validation)
 
 
 def compare_file(path: Path, root: Path) -> list[Line]:
@@ -336,7 +417,9 @@ def compare_file(path: Path, root: Path) -> list[Line]:
         c.add(DIFFER, "export", data["export"], "the export file is missing")
         return c.lines
     try:
-        result = recalculate(read_csv(export))
+        purchases = read_csv(export)
+        result = recalculate(purchases)
+        comparison = compare(purchases, result.cutoff)
     except (ValueError, KeyError) as error:
         c.add(DIFFER, "export", data["export"], f"cannot recalculate: {error}")
         return c.lines
@@ -345,7 +428,10 @@ def compare_file(path: Path, root: Path) -> list[Line]:
     check_holdout(c, data.get("holdout") or {}, result)
     check_windows(c, data.get("windows") or {}, result)
     records = data.get("evidence") or []
-    check_evidence(c, records, data.get("traits") or [], result)
+    check_evidence(c, records, data.get("traits") or [], result, comparison)
+    # Records made before the walkthrough captured the card do not have it.
+    if "promising" in data:
+        check_promising(c, data["promising"] or {}, comparison)
     check_summary(c, data.get("summary") or {}, records)
     return c.lines
 
