@@ -100,6 +100,8 @@ function plainError(error: unknown): string {
   return `The step stopped unexpectedly (${scrub(message.replace(/\u001b\[[0-9;]*m/g, ""))}).`;
 }
 
+const CRASHED_EARLIER = "The page crashed at an earlier step, so this step could not be shown.";
+
 interface Allowance {
   status: number;
   path: RegExp;
@@ -182,6 +184,7 @@ export class Walk {
   private failedRequests: FailedRequest[] = [];
   private readonly counters = new Map<string, number>();
   private readonly attached = new WeakSet<BrowserContext>();
+  private readonly crashedPages = new WeakSet<Page>();
 
   /** Prefix for this walk's files, so two browsers can record into one part folder. */
   readonly fileTag: string;
@@ -198,6 +201,9 @@ export class Walk {
   /** Listens to a context's console and network, so every page it opens is covered. */
   watch(context: BrowserContext, page: Page): void {
     this.page = page;
+    page.on("crash", (crashed) => {
+      this.crashedPages.add(crashed);
+    });
     if (this.attached.has(context)) return;
     this.attached.add(context);
     context.on("console", (message) => {
@@ -264,6 +270,8 @@ export class Walk {
       },
     };
 
+    const crashedBefore = this.pageCrashed();
+    let crashedDuring = false;
     let outcome: Outcome = "ok";
     let detail = "";
     try {
@@ -273,6 +281,9 @@ export class Walk {
         detail = notes.join(" ");
       }
     } catch (error) {
+      if (!(error instanceof Finding) && error instanceof Error && /\b(page|target) crashed\b/i.test(error.message)) {
+        crashedDuring = true;
+      }
       if (error instanceof NotApplicable && notes.length === 0) {
         outcome = "not-applicable";
         detail = error.message;
@@ -280,6 +291,11 @@ export class Walk {
         outcome = "finding";
         detail = [...notes, plainError(error)].join(" ");
       }
+    }
+    // A crashed page is reported as a crash, whatever check failed because of it.
+    if (crashedDuring || this.pageCrashed()) {
+      outcome = "finding";
+      detail = crashedBefore ? CRASHED_EARLIER : "The page crashed during this step, so the step could not be completed.";
     }
     const ms = Date.now() - started;
 
@@ -313,6 +329,7 @@ export class Walk {
 
   /** Records each planned step the walk never reached, so the record is complete. */
   async recordMissing(reason: string): Promise<void> {
+    const why = this.pageCrashed() ? CRASHED_EARLIER : reason;
     for (const { id, account } of this.planned) {
       if (this.records.some((record) => record.step === id && record.account === account)) continue;
       this.write({
@@ -323,7 +340,7 @@ export class Walk {
         viewport: this.viewport(),
         theme: await this.theme(),
         outcome: "finding",
-        detail: reason,
+        detail: why,
         ms: 0,
         consoleErrors: [],
         failedRequests: [],
@@ -360,8 +377,13 @@ export class Walk {
     }
   }
 
+  /** True once the browser has reported that the walk's current page crashed. */
+  pageCrashed(): boolean {
+    return this.page !== null && this.crashedPages.has(this.page);
+  }
+
   private livePage(): Page | null {
-    return this.page && !this.page.isClosed() ? this.page : null;
+    return this.page && !this.page.isClosed() && !this.pageCrashed() ? this.page : null;
   }
 
   private captureTarget(): Page | null {

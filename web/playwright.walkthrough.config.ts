@@ -32,9 +32,10 @@ export default defineConfig({
     { name: "look", testMatch: "look.spec.ts" },
     { name: "faults", testMatch: "faults.spec.ts" },
     // The guide part again, as orchard-admin only, in the other two browser engines.
+    // Firefox has its own walk of the same steps, without locators (see firefox.spec.ts).
     {
       name: "browsers-firefox",
-      testMatch: "guide.spec.ts",
+      testMatch: "firefox.spec.ts",
       use: { ...devices["Desktop Firefox"], viewport: { width: 1440, height: 900 } },
     },
     {
