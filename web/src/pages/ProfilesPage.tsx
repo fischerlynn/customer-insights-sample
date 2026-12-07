@@ -44,7 +44,13 @@ function DatasetRow({ dataset, isAdmin }: { dataset: Dataset; isAdmin: boolean }
       <td>
         {dataset.status === "accepted" ? (
           <>
-            <BuildButton dataset={dataset} onBuildStarted={setBuildId} />
+            <BuildButton
+              dataset={dataset}
+              onBuildStarted={setBuildId}
+              onBuildRefused={() => {
+                setBuildId(null);
+              }}
+            />
             <LiveBuildPanel dataset={dataset} buildId={buildId} />
           </>
         ) : null}

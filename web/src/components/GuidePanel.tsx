@@ -1,5 +1,5 @@
 import { useMutationState } from "@tanstack/react-query";
-import { useEffect, useId, useSyncExternalStore } from "react";
+import { useEffect, useId, useState, useSyncExternalStore } from "react";
 import { Link, useLocation } from "react-router";
 import { useMe, useProfiles, verifyAuditKey } from "../api/hooks";
 import type { AuditVerification, ProfileStatus, ProfileSummary } from "../api/types";
@@ -20,6 +20,8 @@ interface Targets {
   profilePath: string | null;
   /** The status of that profile, so the step can say what the link opens. */
   profileStatus: ProfileStatus | null;
+  /** Whether the list of profiles has loaded; until it has, nothing is known about them. */
+  list: "loading" | "error" | "ready";
 }
 
 interface GuideStep {
@@ -49,7 +51,7 @@ const STEPS: readonly GuideStep[] = [
     id: "summary",
     title: "A profile's written summary and its citations",
     claim: "Every sentence of the written summary cites evidence.",
-    what: ({ profileStatus }) => `${openedProfile(profileStatus)} Read its written summary and choose a citation: the evidence record it points to is highlighted.`,
+    what: summaryWhat,
     auto: "Ticks itself when you open a profile.",
     target: ({ profilePath }) => profilePath ?? "/profiles",
   },
@@ -109,6 +111,18 @@ const STEPS: readonly GuideStep[] = [
 ];
 
 const STEP_IDS = new Set<string>(STEPS.map((step) => step.id));
+
+const READ_SUMMARY = "Read its written summary and choose a citation: the evidence record it points to is highlighted.";
+
+/** Step 2's words: what its link opens, only once the list of profiles says so. */
+function summaryWhat({ profileStatus, list }: Targets): string {
+  if (list === "loading") return "Which profile Take me there opens is shown here once this tenant's profiles have loaded.";
+  if (list === "error") {
+    return "The list of profiles could not be loaded, so Take me there goes to the Profiles page; reload it to try again.";
+  }
+  if (profileStatus === null) return openedProfile(null);
+  return `${openedProfile(profileStatus)} ${READ_SUMMARY}`;
+}
 
 /** What step 2's link opens, in words that hold for whichever profile pickProfile chose. */
 function openedProfile(status: ProfileStatus | null): string {
@@ -230,14 +244,14 @@ function useChainVerified(): boolean {
 }
 
 /** The published profile, else the newest validated one, else the newest (the list is newest first). */
-function pickProfile(items: readonly ProfileSummary[] | undefined): Targets {
+function pickProfile(items: readonly ProfileSummary[] | undefined, list: Targets["list"]): Targets {
   const chosen =
     items?.find((profile) => profile.status === "published") ??
     items?.find((profile) => profile.status === "validated") ??
     items?.[0];
   return chosen
-    ? { profilePath: `/profiles/${chosen.id}`, profileStatus: chosen.status }
-    : { profilePath: null, profileStatus: null };
+    ? { profilePath: `/profiles/${chosen.id}`, profileStatus: chosen.status, list: "ready" }
+    : { profilePath: null, profileStatus: null, list };
 }
 
 /** After a "Take me there" link with a #fragment, scroll to it once the page has rendered it. */
@@ -256,6 +270,29 @@ function useScrollToHash(hash: string, key: string): void {
       window.clearInterval(timer);
     };
   }, [hash, key]);
+}
+
+/**
+ * Narrow screens scroll the steps inside a short box: controls not wholly inside it are faded out
+ * (they are clipped anyway) so they never sit, invisible but present, over the page below. They
+ * stay focusable, and focusing one scrolls it into the box.
+ */
+function useFadeOutOfView(body: HTMLElement | null, active: boolean, count: number): void {
+  useEffect(() => {
+    if (!body || !active || typeof IntersectionObserver !== "function") return;
+    const observer = new IntersectionObserver(
+      (entries) => {
+        for (const entry of entries) entry.target.toggleAttribute("data-out-of-view", entry.intersectionRatio < 0.99);
+      },
+      { root: body, threshold: [0, 0.99, 1] },
+    );
+    body.querySelectorAll(".guide-step__title, .guide-step__actions, .guide__clear").forEach((element) => {
+      observer.observe(element);
+    });
+    return () => {
+      observer.disconnect();
+    };
+  }, [body, active, count]);
 }
 
 /* ---------- The panel ---------- */
@@ -323,13 +360,18 @@ export function GuidePanel() {
 
   useScrollToHash(location.hash, location.key);
 
-  const targets = pickProfile(profiles.data?.items);
+  const targets = pickProfile(
+    profiles.data?.items,
+    profiles.data !== undefined ? "ready" : profiles.isError ? "error" : "loading",
+  );
   // Until the account has loaded its role is unknown, so every step is listed.
   const isAnalyst = me.data !== undefined && !me.data.roles.includes("admin");
   const steps = isAnalyst ? STEPS.filter((step) => step.adminOnly !== true) : STEPS;
   const hiddenCount = STEPS.length - steps.length;
   const doneCount = steps.filter((step) => progress.done.includes(step.id)).length;
   const expanded = !(progress.collapsed ?? defaultCollapsed());
+  const [body, setBody] = useState<HTMLDivElement | null>(null);
+  useFadeOutOfView(body, expanded, steps.length);
 
   return (
     <aside className="guide" aria-labelledby={headingId} data-testid="guide-panel" data-expanded={expanded}>
@@ -352,7 +394,11 @@ export function GuidePanel() {
           {expanded ? "Hide guide" : "Show guide"}
         </button>
       </div>
-      <div id={bodyId} className="guide__body" hidden={!expanded}>
+      <div id={bodyId} ref={setBody} className="guide__body" hidden={!expanded}>
+        <p className="guide__brief">
+          A walkthrough of this portfolio sample, not part of the product and not strict proof: to check it, run the public
+          repository locally.
+        </p>
         <p className="guide__intro">
           A walkthrough of this portfolio sample, not part of the product. Each step names a claim and takes you to where
           the app shows it. Your progress is kept in this browser only.

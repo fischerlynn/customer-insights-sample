@@ -14,6 +14,23 @@ function describeReset(at: Date, now: Date): string {
   return `The limit resets at ${time} your time ${day} (${utc}). Try again after that.`;
 }
 
+/**
+ * The refusal in one sentence with its numbers (needed, remaining, limit). The server's own
+ * reset wording is left out: the reset sentence that follows says it, in local time and UTC.
+ */
+function describeLimit(detail: string | null): string {
+  const text = detail ?? "";
+  const subject = /\bthis (\w+) could need\b/.exec(text)?.[1] ?? "request";
+  const needed = /\bup to (\d+)/.exec(text)?.[1];
+  const left = /\b(\d+) of (\d+)\b/.exec(text);
+  const parts: string[] = [];
+  if (needed !== undefined) parts.push(`this ${subject} needs up to ${needed} calls`);
+  if (left) parts.push(`only ${left[1] ?? ""} of the ${left[2] ?? ""} allowed today remain`);
+  if (parts.length > 0) return `The daily decision-model limit has been reached: ${parts.join(", but ")}.`;
+  const rest = text.replace(/\s*The allowance resets[^.]*\./g, "").trim();
+  return rest === "" ? "The daily decision-model limit has been reached." : rest;
+}
+
 export type ProblemKind =
   | "unreachable"
   | "gone"
@@ -75,8 +92,8 @@ export function describeProblem(error: unknown, subject = "record", now: Date = 
   if (status === 429) {
     return {
       kind: "limit",
-      what: "The daily limit has been reached.",
-      detail: error.detail,
+      what: describeLimit(error.detail),
+      detail: null,
       next: describeReset(resetTime(error, now), now),
     };
   }

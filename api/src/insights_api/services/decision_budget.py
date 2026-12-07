@@ -5,21 +5,30 @@ Usage is read from the audit log, not from builds or profiles: each
 ``profile.build_failed`` entry (a build that spent calls and then failed). The
 log is append-only, so resetting a workspace cannot clear the day's count. A
 day is a UTC calendar day.
+
+A build checks the allowance before its first call and audits its calls when
+it ends, so two builds checking at once would both see the same usage. Each
+limited build therefore holds the tenant's spending lock (``spending``) from
+its check until its calls are audited: builds of one tenant spend one after
+another, and each check sees every earlier build's calls.
 """
 
 from __future__ import annotations
 
 import math
-from collections.abc import Sequence
+from collections.abc import AsyncIterator, Sequence
+from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from typing import Any
 from uuid import UUID
 
-from sqlalchemy import Numeric, cast, func, select
+import anyio
+from sqlalchemy import Numeric, cast, func, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from insights_api.contracts import EvidenceRecord
+from insights_api.db import Database
 from insights_api.errors import AppError
 from insights_api.models import AuditEntry
 from insights_api.narrative.validator import MAX_CLAIMS
@@ -28,6 +37,10 @@ BUILT_ACTION = "profile.built"
 FAILED_ACTION = "profile.build_failed"
 REFUSED_ACTION = "profile.build_refused"
 COUNTED_ACTIONS = (BUILT_ACTION, FAILED_ACTION)
+
+# A key space of its own, apart from the audit chain's and the restore's locks.
+_TRY_SPENDING_LOCK = text("SELECT pg_try_advisory_xact_lock(hashtextextended(:key, 0))")
+SPENDING_LOCK_POLL_SECONDS = 0.2
 
 
 class DecisionAllowanceExceeded(AppError):
@@ -140,3 +153,23 @@ async def check_allowance(
         resets_at=resets_at,
         subject=subject,
     )
+
+
+@asynccontextmanager
+async def spending(database: Database, tenant_id: UUID, *, enabled: bool) -> AsyncIterator[None]:
+    """Hold the tenant's decision-spending lock for the body; a no-op unless ``enabled``.
+
+    The lock is transaction-scoped, held by a transaction that does nothing
+    else. A caller that finds it taken waits without holding a connection and
+    tries again, so waiting builds cannot exhaust the pool.
+    """
+    if not enabled:
+        yield
+        return
+    key = f"decision-spending:{tenant_id}"
+    while True:
+        async with database.tenant_session(tenant_id) as session:
+            if await session.scalar(_TRY_SPENDING_LOCK, {"key": key}):
+                yield
+                return
+        await anyio.sleep(SPENDING_LOCK_POLL_SECONDS)
