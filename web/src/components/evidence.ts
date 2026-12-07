@@ -26,8 +26,8 @@ export function useEvidenceFocus() {
     setActiveId(id);
     const target = document.getElementById(evidenceAnchor(id));
     if (!target) return;
-    // Smoothness comes from the stylesheet's scroll-behavior, which honours prefers-reduced-motion.
-    target.scrollIntoView({ block: "center" });
+    // Instant, so the record is in view by the time it holds focus.
+    target.scrollIntoView({ block: "center", behavior: "instant" });
     target.focus({ preventScroll: true });
   }, []);
   return { activeId, activate };

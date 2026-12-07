@@ -35,7 +35,11 @@ export function InsightPanel({ insight }: { insight: CustomerDetail["insight"] }
           <span className="scale__fill" style={{ width: `${score}%` }} />
         </span>
       </div>
-      <p className="panel__sub">The share of the profile’s traits this customer matches. No model is involved.</p>
+      <p className="panel__sub">
+        The share of the profile’s traits this customer matches, counting only traits that are more common among the most
+        valuable customers than among all customers (lift above 1) and not withheld for a small group. No model is
+        involved.
+      </p>
       {insight.claims.length > 0 ? (
         <ClaimList
           claims={insight.claims}

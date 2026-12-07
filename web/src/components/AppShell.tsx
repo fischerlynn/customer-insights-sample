@@ -1,5 +1,5 @@
-import type { ReactNode } from "react";
-import { NavLink, Outlet } from "react-router";
+import { useEffect, type ReactNode } from "react";
+import { NavLink, Outlet, useLocation } from "react-router";
 import { useIsAdmin, useMe } from "../api/hooks";
 import { useAuth } from "../auth/AuthContext";
 import { useAppConfig } from "../config";
@@ -87,8 +87,50 @@ function SessionBar() {
   );
 }
 
+
+/**
+ * After in-app navigation, move focus to the new page's main heading (or the #fragment it names)
+ * once the page has rendered it, so the next Tab continues from the new page.
+ */
+function useFocusOnNavigate(): void {
+  const location = useLocation();
+  useEffect(() => {
+    // "default" is the page the browser loaded; only in-app navigation moves focus.
+    if (location.key === "default") return;
+    // Focus is only moved if the reader has not put it somewhere else meanwhile.
+    const before = document.activeElement;
+    const untouched = () => {
+      const active = document.activeElement;
+      return active === before || active === null || active === document.body || !active.isConnected;
+    };
+    const id = location.hash ? decodeURIComponent(location.hash.slice(1)) : null;
+    const attempt = (): boolean => {
+      const target = id ? document.getElementById(id) : document.querySelector<HTMLElement>("#main h1");
+      if (!target) return false;
+      if (untouched()) {
+        if (!target.hasAttribute("tabindex")) target.setAttribute("tabindex", "-1");
+        target.focus({ preventScroll: id !== null });
+        if (id === null) target.scrollIntoView({ block: "nearest", behavior: "instant" });
+      }
+      return true;
+    };
+    if (attempt()) return;
+    const observer = new MutationObserver(() => {
+      if (attempt()) stop();
+    });
+    const timer = window.setTimeout(stop, 10_000);
+    function stop() {
+      observer.disconnect();
+      window.clearTimeout(timer);
+    }
+    observer.observe(document.body, { childList: true, subtree: true });
+    return stop;
+  }, [location.key, location.hash]);
+}
+
 export function AppShell() {
   const config = useAppConfig();
+  useFocusOnNavigate();
   return (
     <>
       <a className="skip-link" href="#main">
