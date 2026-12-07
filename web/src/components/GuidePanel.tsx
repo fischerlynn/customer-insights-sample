@@ -1,5 +1,5 @@
 import { useMutationState } from "@tanstack/react-query";
-import { useEffect, useId, useState, useSyncExternalStore } from "react";
+import { useEffect, useId, useSyncExternalStore } from "react";
 import { Link, useLocation } from "react-router";
 import { useMe, useProfiles, verifyAuditKey } from "../api/hooks";
 import type { AuditVerification, ProfileStatus, ProfileSummary } from "../api/types";
@@ -272,29 +272,6 @@ function useScrollToHash(hash: string, key: string): void {
   }, [hash, key]);
 }
 
-/**
- * Narrow screens scroll the steps inside a short box: controls not wholly inside it are faded out
- * (they are clipped anyway) so they never sit, invisible but present, over the page below. They
- * stay focusable, and focusing one scrolls it into the box.
- */
-function useFadeOutOfView(body: HTMLElement | null, active: boolean, count: number): void {
-  useEffect(() => {
-    if (!body || !active || typeof IntersectionObserver !== "function") return;
-    const observer = new IntersectionObserver(
-      (entries) => {
-        for (const entry of entries) entry.target.toggleAttribute("data-out-of-view", entry.intersectionRatio < 0.99);
-      },
-      { root: body, threshold: [0, 0.99, 1] },
-    );
-    body.querySelectorAll(".guide-step__title, .guide-step__actions, .guide__clear").forEach((element) => {
-      observer.observe(element);
-    });
-    return () => {
-      observer.disconnect();
-    };
-  }, [body, active, count]);
-}
-
 /* ---------- The panel ---------- */
 
 function StepItem({ step, index, done, targets }: { step: GuideStep; index: number; done: boolean; targets: Targets }) {
@@ -370,8 +347,6 @@ export function GuidePanel() {
   const hiddenCount = STEPS.length - steps.length;
   const doneCount = steps.filter((step) => progress.done.includes(step.id)).length;
   const expanded = !(progress.collapsed ?? defaultCollapsed());
-  const [body, setBody] = useState<HTMLDivElement | null>(null);
-  useFadeOutOfView(body, expanded, steps.length);
 
   return (
     <aside className="guide" aria-labelledby={headingId} data-testid="guide-panel" data-expanded={expanded}>
@@ -394,7 +369,7 @@ export function GuidePanel() {
           {expanded ? "Hide guide" : "Show guide"}
         </button>
       </div>
-      <div id={bodyId} ref={setBody} className="guide__body" hidden={!expanded}>
+      <div id={bodyId} className="guide__body" hidden={!expanded}>
         <p className="guide__brief">
           A walkthrough of this portfolio sample, not part of the product and not strict proof: to check it, run the public
           repository locally.

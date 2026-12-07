@@ -57,6 +57,14 @@ export async function layoutProblems(page: Page, options: LayoutOptions): Promis
     const windowWidth = doc.clientWidth;
     const windowHeight = window.innerHeight;
 
+    interface Box {
+      left: number;
+      right: number;
+      top: number;
+      bottom: number;
+    }
+    const edges = ({ left, right, top, bottom }: Box): Box => ({ left, right, top, bottom });
+
     const hiddenForScreenReaders = (el: Element): boolean => el.closest(".visually-hidden, [hidden]") !== null;
     const shown = (el: Element): boolean => {
       if (hiddenForScreenReaders(el)) return false;
@@ -107,10 +115,26 @@ export async function layoutProblems(page: Page, options: LayoutOptions): Promis
       if (cutX || cutY) clipped.push(`${name(el)} is cut off`);
     }
 
+    // What a scrolling or clipping box hides is not on screen, so it overlaps nothing outside the box.
+    const visibleRects = (el: Element): Box[] => {
+      let rects: Box[] = Array.from(el.getClientRects());
+      for (let parent = el.parentElement; parent && parent !== document.body; parent = parent.parentElement) {
+        const style = getComputedStyle(parent);
+        const clip = parent.getBoundingClientRect();
+        if (style.overflowX !== "visible") {
+          rects = rects.map((r) => ({ ...edges(r), left: Math.max(r.left, clip.left), right: Math.min(r.right, clip.right) }));
+        }
+        if (style.overflowY !== "visible") {
+          rects = rects.map((r) => ({ ...edges(r), top: Math.max(r.top, clip.top), bottom: Math.min(r.bottom, clip.bottom) }));
+        }
+      }
+      return rects.filter((r) => r.right > r.left && r.bottom > r.top);
+    };
+
     const overlaps: string[] = [];
     const boxes = controls
       .filter((el) => !el.matches("h1, h2, h3") || el.closest("a, button") === null)
-      .map((el) => ({ el, rects: Array.from(el.getClientRects()) }));
+      .map((el) => ({ el, rects: visibleRects(el) }));
     for (let i = 0; i < boxes.length; i += 1) {
       for (let j = i + 1; j < boxes.length; j += 1) {
         const a = boxes[i];

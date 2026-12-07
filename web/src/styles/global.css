@@ -1746,10 +1746,6 @@ code {
     padding-top: var(--space-1);
   }
 
-  .guide[data-expanded="true"] .guide__body [data-out-of-view] {
-    opacity: 0;
-  }
-
   /* The full intro would take the room of the first step: a one-line version stands in for it. */
   .guide[data-expanded="true"] .guide__brief {
     display: block;
