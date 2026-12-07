@@ -1,4 +1,4 @@
-import type { CSSProperties } from "react";
+import { useId, type CSSProperties } from "react";
 import type { Trait } from "../api/types";
 import { formatCount, formatLift, formatShare } from "../format";
 import type { EvidenceIndex } from "./evidence";
@@ -31,14 +31,15 @@ const optionalCount = (value: number | null) => (value === null ? "—" : format
 
 /** Profile traits. Suppressed rows show no numbers at all. */
 export function TraitsTable({ traits, index, onCite }: TraitsTableProps) {
+  const captionId = useId();
   if (traits.length === 0) return <p className="muted">This profile has no traits.</p>;
   const lifts = traits.flatMap((trait) => (trait.suppressed || trait.lift === null ? [] : [trait.lift]));
   const scale = Math.max(2, ...lifts);
 
   return (
-    <div className="table-wrap">
+    <div className="table-wrap" role="region" aria-labelledby={captionId} tabIndex={0}>
       <table className="table traits">
-        <caption>
+        <caption id={captionId}>
           How often each trait appears among valuable customers compared with everyone. Lift is the ratio of the two; the
           tick marks ×1, no difference.
         </caption>

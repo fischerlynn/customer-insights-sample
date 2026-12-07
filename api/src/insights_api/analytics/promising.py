@@ -26,6 +26,7 @@ from __future__ import annotations
 
 import math
 from dataclasses import dataclass
+from decimal import ROUND_HALF_UP, Decimal
 
 import numpy as np
 from sklearn.linear_model import LogisticRegression
@@ -143,13 +144,24 @@ def _beats(baseline: float, challenger: float, margin: float) -> bool:
     return challenger > baseline and challenger >= baseline * (1 + margin)
 
 
+def _percent(fraction: float, *, signed: bool = False) -> str:
+    """A fraction as a whole percentage, rounded as the web page's Intl.NumberFormat rounds.
+
+    Intl rounds the shortest decimal form of the number (``repr``), half away from zero.
+    """
+    whole = int((abs(Decimal(repr(fraction))) * 100).quantize(Decimal(1), rounding=ROUND_HALF_UP))
+    sign = ("-" if fraction < 0 and whole else "+") if signed else ""
+    return f"{sign}{whole}%"
+
+
 def _verdict(baseline: float, challenger: float, margin: float) -> str:
-    gain = _relative_gain(baseline, challenger)
-    numbers = f"Model precision {challenger:.2f} vs rule {baseline:.2f} ({gain:+.0%})"
+    """Both the gain and the required margin are relative to the rule's precision."""
+    gain = _percent(_relative_gain(baseline, challenger), signed=True)
+    numbers = f"Model precision {challenger:.2f} vs rule {baseline:.2f} ({gain})"
     if _beats(baseline, challenger, margin):
-        return f"{numbers}; it clears the required {margin:.0%} margin, so the model is used."
+        return f"{numbers}; it clears the required {_percent(margin)} margin, so the model is used."
     return (
-        f"{numbers}; it does not clear the required {margin:.0%} margin, "
+        f"{numbers}; it does not clear the required {_percent(margin)} margin, "
         "so the simpler rule is used."
     )
 
@@ -171,19 +183,16 @@ def _evidence(
             "evaluated_customers": comparison.evaluated_customers,
             "high_value_customers": int(eval_labels.sum()),
             "trained_on_customers": trained_on,
-            "baseline_precision_at_k": round(comparison.baseline_precision_at_k, 4),
-            "challenger_precision_at_k": round(comparison.challenger_precision_at_k, 4),
-            "relative_gain": round(
-                _relative_gain(
-                    comparison.baseline_precision_at_k, comparison.challenger_precision_at_k
-                ),
-                4,
+            "baseline_precision_at_k": comparison.baseline_precision_at_k,
+            "challenger_precision_at_k": comparison.challenger_precision_at_k,
+            "relative_gain": _relative_gain(
+                comparison.baseline_precision_at_k, comparison.challenger_precision_at_k
             ),
             "margin_required": comparison.margin_required,
         }
     )
     if not suppressed and comparison.challenger_brier is not None:
-        values["challenger_brier"] = round(comparison.challenger_brier, 4)
+        values["challenger_brier"] = comparison.challenger_brier
     label = (
         f"Promising-customer scorers compared on customers with at most "
         f"{params.promising_tenure_days} days of history: model vs rule, precision at k"

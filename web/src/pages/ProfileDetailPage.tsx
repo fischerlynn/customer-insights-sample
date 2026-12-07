@@ -120,6 +120,19 @@ export function ProfileDetailPage() {
   const { id = "" } = useParams();
   const profile = useProfile(id);
   if (profile.isPending) return <Loading label="Loading profile…" />;
-  if (profile.isError) return <ErrorView error={profile.error} context="The profile could not be loaded" />;
+  if (profile.isError) {
+    return (
+      <ErrorView
+        error={profile.error}
+        context="The profile could not be loaded"
+        subject="profile"
+        back={{ to: "/profiles", label: "Profiles" }}
+        onRetry={() => {
+          void profile.refetch();
+        }}
+        asPage
+      />
+    );
+  }
   return <ProfileBody profile={profile.data} />;
 }

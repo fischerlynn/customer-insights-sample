@@ -17,6 +17,8 @@ export interface Workspace {
   decision_calls_today: number;
   /** 0 means unlimited. */
   decision_daily_limit: number;
+  /** False when restoring the demo data could need more decision-model calls than remain today. */
+  restore_affordable: boolean;
 }
 
 export interface WorkspaceResetResult {

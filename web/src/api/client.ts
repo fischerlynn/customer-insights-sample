@@ -21,6 +21,8 @@ export class ApiError extends Error {
   readonly instance: string | null;
   readonly requestId: string | null;
   readonly fieldErrors: readonly ProblemFieldError[];
+  /** Seconds from the `Retry-After` header, when the server sent one (429, 503). */
+  readonly retryAfterSeconds: number | null;
 
   constructor(init: {
     status: number;
@@ -30,6 +32,7 @@ export class ApiError extends Error {
     instance?: string | null;
     requestId?: string | null;
     fieldErrors?: readonly ProblemFieldError[];
+    retryAfterSeconds?: number | null;
   }) {
     super(init.detail ? `${init.title}: ${init.detail}` : init.title);
     this.name = "ApiError";
@@ -40,6 +43,7 @@ export class ApiError extends Error {
     this.instance = init.instance ?? null;
     this.requestId = init.requestId ?? null;
     this.fieldErrors = init.fieldErrors ?? [];
+    this.retryAfterSeconds = init.retryAfterSeconds ?? null;
   }
 }
 
@@ -93,22 +97,32 @@ function parseFieldErrors(value: unknown): ProblemFieldError[] {
   );
 }
 
+/** `Retry-After` as seconds from now: either a number of seconds or an HTTP date. */
+function parseRetryAfter(value: string | null): number | null {
+  if (value === null || value.trim() === "") return null;
+  const text = value.trim();
+  if (/^\d+$/.test(text)) return Number(text);
+  const at = Date.parse(text);
+  return Number.isNaN(at) ? null : Math.max(0, Math.round((at - Date.now()) / 1000));
+}
+
 /** Builds an ApiError from a non-2xx response. Never throws. */
 export async function problemFromResponse(response: Response): Promise<ApiError> {
   const headerRequestId = response.headers.get("X-Request-ID");
+  const retryAfterSeconds = parseRetryAfter(response.headers.get("Retry-After"));
   const fallbackTitle = response.statusText || `Request failed with status ${response.status}`;
   const contentType = response.headers.get("Content-Type") ?? "";
   if (!contentType.includes("json")) {
-    return new ApiError({ status: response.status, title: fallbackTitle, requestId: headerRequestId });
+    return new ApiError({ status: response.status, title: fallbackTitle, requestId: headerRequestId, retryAfterSeconds });
   }
   let body: unknown;
   try {
     body = await response.json();
   } catch {
-    return new ApiError({ status: response.status, title: fallbackTitle, requestId: headerRequestId });
+    return new ApiError({ status: response.status, title: fallbackTitle, requestId: headerRequestId, retryAfterSeconds });
   }
   if (!isRecord(body)) {
-    return new ApiError({ status: response.status, title: fallbackTitle, requestId: headerRequestId });
+    return new ApiError({ status: response.status, title: fallbackTitle, requestId: headerRequestId, retryAfterSeconds });
   }
   return new ApiError({
     status: typeof body.status === "number" ? body.status : response.status,
@@ -118,6 +132,7 @@ export async function problemFromResponse(response: Response): Promise<ApiError>
     instance: optionalString(body.instance),
     requestId: optionalString(body.request_id) ?? headerRequestId,
     fieldErrors: parseFieldErrors(body.errors),
+    retryAfterSeconds,
   });
 }
 

@@ -235,7 +235,9 @@ code {
 
 .mainnav {
   display: flex;
+  flex-wrap: wrap;
   gap: var(--space-1);
+  min-width: 0;
 }
 
 .mainnav a {
@@ -257,6 +259,7 @@ code {
 .session {
   margin-left: auto;
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: var(--space-4);
   font-size: var(--step--1);
@@ -288,12 +291,19 @@ code {
 /* ---------- Page ---------- */
 
 .page {
+  container: page / inline-size;
+  min-width: 0;
   max-width: 82rem;
   margin: 0 auto;
   padding: var(--space-6) var(--space-5) var(--space-7);
 }
 
 .page:focus {
+  outline: none;
+}
+
+/* Headings and records that focus is moved to (tabindex -1) are not controls: no focus ring. */
+:is(h1, h2, h3, h4, li, section, article)[tabindex="-1"]:focus {
   outline: none;
 }
 
@@ -690,6 +700,8 @@ code {
 /* ---------- Tables ---------- */
 
 .table-wrap {
+  /* Positioned, so visually hidden text inside stays inside the scrolling box. */
+  position: relative;
   overflow-x: auto;
   background: var(--surface);
   border: 1px solid var(--rule);
@@ -823,7 +835,8 @@ code {
 
 .verdict::before {
   display: inline-block;
-  width: 1.1em;
+  min-width: 1.1em;
+  margin-right: 0.3em;
   font-weight: 700;
 }
 
@@ -983,6 +996,19 @@ code {
   gap: var(--space-3);
 }
 
+* + .export {
+  margin-top: var(--space-2);
+}
+
+.page > .section + .panel,
+.page > .panel + .panel {
+  margin-top: var(--space-5);
+}
+
+.workspace__allowance {
+  margin-top: var(--space-3);
+}
+
 .publish__buttons {
   display: flex;
   gap: var(--space-3);
@@ -1016,9 +1042,10 @@ code {
   font-weight: 600;
 }
 
+/* One column until the page itself (not the window) has room for the traits table beside the cards. */
 .profile-grid {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(20rem, 26rem);
+  grid-template-columns: minmax(0, 1fr);
   gap: var(--space-5);
   align-items: start;
 }
@@ -1026,8 +1053,29 @@ code {
 .profile-grid__main,
 .profile-grid__side {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: var(--space-5);
   min-width: 0;
+}
+
+.profile-grid__side {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 17rem), 1fr));
+  align-items: start;
+}
+
+@container page (min-width: 72rem) {
+  .profile-grid {
+    grid-template-columns: minmax(0, 1fr) minmax(18rem, 22rem);
+  }
+
+  .profile-grid__side {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+.traits .trait__label {
+  display: inline-block;
+  min-width: 10rem;
 }
 
 .profile-grid__main > .section {
@@ -1073,7 +1121,19 @@ code {
   display: block;
   margin-top: var(--space-1);
   font-size: var(--step--1);
-  overflow-wrap: anywhere;
+  overflow-wrap: normal;
+  word-break: normal;
+  hyphens: none;
+}
+
+/* The card is narrow: the meter sits above the figure so the table fits inside it. */
+.versus .meter {
+  display: block;
+  margin: 0 0 var(--space-1) auto;
+}
+
+.versus th .tier {
+  margin-bottom: var(--space-1);
 }
 
 .versus__used {
@@ -1441,6 +1501,14 @@ code {
   color: var(--ink-2);
 }
 
+.state__actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-3);
+  margin-top: var(--space-3);
+}
+
 .state__fields {
   margin: var(--space-2) 0 0;
   padding-left: var(--space-5);
@@ -1474,10 +1542,6 @@ code {
 /* ---------- Narrow screens ---------- */
 
 @media (max-width: 60rem) {
-  .profile-grid {
-    grid-template-columns: minmax(0, 1fr);
-  }
-
   .session {
     margin-left: 0;
     width: 100%;
@@ -1543,8 +1607,14 @@ code {
   padding: 0 var(--space-5) var(--space-4);
 }
 
+.guide__brief {
+  display: none;
+}
+
+.guide__brief,
 .guide__intro,
-.guide__caveat {
+.guide__caveat,
+.guide__role-note {
   margin-bottom: var(--space-3);
 }
 
@@ -1661,4 +1731,40 @@ code {
     padding-left: var(--space-4);
     padding-right: var(--space-4);
   }
+}
+
+/*
+ * Narrow screens: the open guide stays above the page in a box of limited height whose steps
+ * run top to bottom and scroll vertically inside it, so the page's heading stays in view.
+ */
+@media (max-width: 63.999rem) {
+  .guide[data-expanded="true"] .guide__body {
+    max-height: min(22rem, 45vh);
+    overflow-x: hidden;
+    overflow-y: auto;
+    overscroll-behavior-y: contain;
+    padding-top: var(--space-1);
+  }
+
+  /* The full intro would take the room of the first step: a one-line version stands in for it. */
+  .guide[data-expanded="true"] .guide__brief {
+    display: block;
+  }
+
+  .guide[data-expanded="true"] .guide__intro,
+  .guide[data-expanded="true"] .guide__caveat {
+    display: none;
+  }
+}
+
+@media (max-width: 36rem) {
+  .guide__head,
+  .guide__body {
+    padding-left: var(--space-4);
+    padding-right: var(--space-4);
+  }
+}
+
+.table-wrap:focus-visible {
+  outline-offset: 0;
 }

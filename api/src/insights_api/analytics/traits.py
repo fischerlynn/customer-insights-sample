@@ -167,9 +167,10 @@ def evaluate_traits(
             kind=EvidenceKind.TRAIT,
             label=definition.label,
             values={
-                "share_valuable": round(share_valuable, 4),
-                "share_all": round(share_all, 4),
-                "lift": round(lift, 3),
+                # Unrounded: the page rounds once, so a stored rounding would round twice.
+                "share_valuable": share_valuable,
+                "share_all": share_all,
+                "lift": lift,
                 "n_valuable": n_valuable,
                 "n_all": n_all,
                 "valuable_customers": n_valuable_customers,

@@ -12,6 +12,7 @@ const harbor: Workspace = {
   counts: { datasets: 2, profiles: 1, builds: 1 },
   decision_calls_today: 12,
   decision_daily_limit: 200,
+  restore_affordable: true,
 };
 
 describe("WorkspacePage", () => {

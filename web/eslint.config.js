@@ -34,7 +34,7 @@ export default defineConfig(
     },
   },
   {
-    files: ["src/**/*.test.{ts,tsx}", "src/test/**", "e2e/**", "*.config.ts"],
+    files: ["src/**/*.test.{ts,tsx}", "src/test/**", "e2e/**", "walkthrough/**", "*.config.ts"],
     rules: {
       "react-refresh/only-export-components": "off",
       // Tests index fixtures they built themselves and assert on vi.fn() methods.

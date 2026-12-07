@@ -131,6 +131,19 @@ export function CustomerDetailPage() {
   const [params] = useSearchParams();
   const customer = useCustomer(ref, params.get("profile") ?? undefined);
   if (customer.isPending) return <Loading label="Loading customer…" />;
-  if (customer.isError) return <ErrorView error={customer.error} context="The customer could not be loaded" />;
+  if (customer.isError) {
+    return (
+      <ErrorView
+        error={customer.error}
+        context="The customer could not be loaded"
+        subject="customer"
+        back={{ to: "/customers", label: "Customers" }}
+        onRetry={() => {
+          void customer.refetch();
+        }}
+        asPage
+      />
+    );
+  }
   return <CustomerBody customer={customer.data} />;
 }

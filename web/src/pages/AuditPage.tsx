@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useId, useState } from "react";
 import { useAudit, useVerifyAudit } from "../api/hooks";
 import type { AuditVerification } from "../api/types";
 import { Pagination } from "../components/Pagination";
@@ -26,6 +26,7 @@ export function AuditPage() {
   const [offset, setOffset] = useState(0);
   const audit = useAudit(PAGE_SIZE, offset);
   const verify = useVerifyAudit();
+  const captionId = useId();
 
   return (
     <>
@@ -56,14 +57,20 @@ export function AuditPage() {
         {audit.isPending ? (
           <Loading label="Loading audit entries…" />
         ) : audit.isError ? (
-          <ErrorView error={audit.error} context="The audit log could not be loaded" />
+          <ErrorView
+            error={audit.error}
+            context="The audit log could not be loaded"
+            onRetry={() => {
+              void audit.refetch();
+            }}
+          />
         ) : audit.data.items.length === 0 ? (
           <Empty title="No audit entries yet" />
         ) : (
           <>
-            <div className="table-wrap">
+            <div className="table-wrap" role="region" aria-labelledby={captionId} tabIndex={0}>
               <table className="table table--compact audit">
-                <caption className="visually-hidden">Audit entries, newest first</caption>
+                <caption id={captionId} className="visually-hidden">Audit entries, newest first</caption>
                 <thead>
                   <tr>
                     <th scope="col" className="num">

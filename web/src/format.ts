@@ -7,7 +7,7 @@ const money = new Intl.NumberFormat(undefined, { style: "currency", currency: CU
 const integer = new Intl.NumberFormat(undefined, { maximumFractionDigits: 0 });
 const decimal = new Intl.NumberFormat(undefined, { maximumFractionDigits: 3 });
 const percent = new Intl.NumberFormat(undefined, { style: "percent", minimumFractionDigits: 1, maximumFractionDigits: 1 });
-const oneDp = new Intl.NumberFormat(undefined, { minimumFractionDigits: 1, maximumFractionDigits: 1 });
+const wholePercent = new Intl.NumberFormat(undefined, { style: "percent", maximumFractionDigits: 0 });
 const twoDp =new Intl.NumberFormat(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 const date = new Intl.DateTimeFormat(undefined, { year: "numeric", month: "short", day: "numeric" });
 const dateTime = new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle: "short" });
@@ -19,9 +19,8 @@ export const formatNumber = (value: number): string => decimal.format(value);
 export const formatShare = (value: number): string => percent.format(value);
 export const formatLift = (value: number): string => `×${twoDp.format(value)}`;
 export const formatScore = (value: number): string => twoDp.format(value);
-/** A 0..1 difference expressed in percentage points. */
-export const formatPoints = (value: number): string =>
-  `${value >= 0 ? "+" : "−"}${oneDp.format(Math.abs(value) * 100)} pts`;
+/** A fraction as a whole percentage, rounded half away from zero: 0.125 is "13%". */
+export const formatWholePercent = (value: number): string => wholePercent.format(value);
 
 function parse(iso: string): Date | null {
   const parsed = new Date(iso);
