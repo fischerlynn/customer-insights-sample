@@ -9,6 +9,7 @@ import {
   PROFILE_PATH,
   readProfile,
   signIn,
+  statusTheStepNames,
   TENANT,
 } from "./app";
 import {
@@ -40,8 +41,10 @@ const OTHER_TENANT: Record<DemoUser, DemoUser> = {
 };
 /** The account the browsers part walks as. */
 const BROWSERS_ACCOUNT: DemoUser = "orchard-admin";
-/** How many steps the guide had when this walk was written; used only if the panel cannot be read. */
-const FALLBACK_STEP_COUNT = 9;
+/** How many steps the guide shows each role (admins 9, analysts 7 without the two admin steps); used only if the panel cannot be read. */
+const fallbackStepCount = (account: DemoUser): number => (isAdmin(account) ? 9 : 7);
+/** The steps only admins can do; the guide does not list them for analysts. */
+const ADMIN_STEPS: readonly string[] = ["export", "audit-chain"];
 
 interface GuideState {
   account: DemoUser;
@@ -60,14 +63,16 @@ function panel(page: Page): Locator {
 }
 
 async function ticksItself(state: GuideState): Promise<void> {
-  await must("The step says it ticks itself, but its Done box stayed empty.", () =>
+  await must("The step says it ticks itself, but its Mark as done box stayed empty.", () =>
     expect(state.item.getByRole("checkbox")).toBeChecked(),
   );
 }
 
 async function tickByHand(state: GuideState): Promise<void> {
   await state.item.getByRole("checkbox").check();
-  await must("Ticking the step's Done box did not mark it done.", () => expect(state.item).toContainText("Done"));
+  await must("Ticking the step's Mark as done box did not mark it done.", () =>
+    expect(state.item.locator(".guide-step__state")).toHaveText("Status: Done"),
+  );
 }
 
 async function onDatasets(page: Page): Promise<void> {
@@ -100,11 +105,28 @@ const FOLLOW: Record<string, (state: GuideState) => Promise<void>> = {
     await must(`The top bar does not show the account with the role “${role}”.`, () =>
       expect(page.locator(".session__role")).toHaveText(role),
     );
+    const listed = await panel(page)
+      .getByRole("list", { name: "Demo guide steps" })
+      .getByRole("listitem")
+      .evaluateAll((items) => items.map((item) => (item.getAttribute("data-testid") ?? "").replace(/^guide-step-/, "")));
+    await must(`The guide does not count its progress out of the ${String(listed.length)} steps it shows.`, () =>
+      expect(panel(page).locator(".guide__progress")).toHaveText(new RegExp(`^\\d+ of ${String(listed.length)} steps done$`)),
+    );
+    const offered = ADMIN_STEPS.filter((id) => listed.includes(id));
+    if (isAdmin(account)) {
+      if (offered.length !== ADMIN_STEPS.length) throw new Finding("The guide does not show an admin the admin steps.");
+    } else {
+      if (offered.length > 0) throw new Finding(`The guide shows an analyst steps only admins can do: ${offered.join(", ")}.`);
+      await must("The guide does not tell an analyst that admins see more steps.", () =>
+        expect(panel(page).getByTestId("guide-role-note")).toContainText("Admins see 2 more steps"),
+      );
+    }
     await ticksItself(state);
   },
 
   summary: async (state) => {
-    const { page, account, control } = state;
+    const { page, account, control, item } = state;
+    const said = statusTheStepNames((await item.locator(".guide-step__what").innerText()).trim());
     await must("Take me there did not open a profile: the tenant seems to have none.", () =>
       expect(page).toHaveURL((url) => PROFILE_PATH.test(url.pathname)),
     );
@@ -116,8 +138,10 @@ const FOLLOW: Record<string, (state: GuideState) => Promise<void>> = {
     walk!.writeDisplayed(account, n, displayed);
     await ticksItself(state);
 
-    if (displayed.status !== "Published") {
-      control.note(`The step says to open the published profile, but the profile it opens is marked “${displayed.status}”.`);
+    if (said === null) {
+      control.note("The step does not say which profile its link opens.");
+    } else if (displayed.status !== said) {
+      control.note(`The step says it opens the profile marked “${said}”, but the profile it opens is marked “${displayed.status}”.`);
     }
     if (displayed.summary.sentences.length === 0) throw new Finding("The written summary has no sentences to read.");
     const uncited = displayed.summary.sentences.filter((sentence) => sentence.evidence.length === 0);
@@ -158,12 +182,7 @@ const FOLLOW: Record<string, (state: GuideState) => Promise<void>> = {
     await onDatasets(page);
     const rejected = page.getByTestId("dataset-rejected").first();
     if (!(await holds(() => expect(rejected).toBeVisible()))) {
-      if (TENANT[account] !== TENANT["harbor-admin"]) {
-        throw new Finding(
-          `The step shows a rejected upload in the Harbor tenant, but this account belongs to ${TENANT[account]}, where none is listed, and the step does not say to switch accounts.`,
-        );
-      }
-      throw new Finding("No rejected upload is listed, though the step says the upload with identifiers is.");
+      throw new Finding(`The step says each demo tenant lists a rejected upload with identifiers, but none is listed in ${TENANT[account]}.`);
     }
     await must("The rejected upload is not marked Rejected.", () => expect(rejected.locator(".pill")).toHaveText("Rejected"));
     await must("The rejected upload does not list the reasons it was rejected.", () =>
@@ -177,7 +196,7 @@ const FOLLOW: Record<string, (state: GuideState) => Promise<void>> = {
   export: async (state) => {
     const { page, account } = state;
     await onDatasets(page);
-    const controls = page.getByRole("button", { name: /^Export .* as CSV$/ });
+    const controls = page.getByRole("button", { name: /^Export CSV of .+$/ });
     if (!isAdmin(account)) {
       await expect(page.getByTestId("dataset-accepted").first()).toBeVisible();
       if ((await controls.count()) > 0) {
@@ -310,11 +329,13 @@ for (const account of ACCOUNTS) {
     try {
       await signIn(recorder, page, account);
     } catch (error) {
-      recorder.plan(Array.from({ length: FALLBACK_STEP_COUNT }, (_, index) => ({ id: `guide-${String(index + 1)}`, account })));
+      recorder.plan(Array.from({ length: fallbackStepCount(account) }, (_, index) => ({ id: `guide-${String(index + 1)}`, account })));
       await recorder.recordMissing(`The walk could not start: ${error instanceof Error ? error.message : String(error)}`);
       return;
     }
 
+    // The panel lists the steps for the account's role once the account has loaded, as the top bar shows.
+    await holds(() => expect(page.getByTestId("tenant-name")).toBeVisible());
     const list = panel(page).getByRole("list", { name: "Demo guide steps" });
     let ids: string[] = [];
     if (await holds(() => expect(list.getByRole("listitem").first()).toBeVisible())) {
@@ -322,7 +343,7 @@ for (const account of ACCOUNTS) {
         .getByRole("listitem")
         .evaluateAll((items) => items.map((item) => (item.getAttribute("data-testid") ?? "").replace(/^guide-step-/, "")));
     }
-    const planned = ids.length > 0 ? ids.length : FALLBACK_STEP_COUNT;
+    const planned = ids.length > 0 ? ids.length : fallbackStepCount(account);
     recorder.plan(Array.from({ length: planned }, (_, index) => ({ id: `guide-${String(index + 1)}`, account })));
     if (ids.length === 0) {
       await recorder.recordMissing(`The demo guide panel did not show its steps to ${account}.`);

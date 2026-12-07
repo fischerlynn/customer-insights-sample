@@ -166,7 +166,7 @@ export function datasetRow(page: Page, name: string): Locator {
 
 /** An admin exports a dataset from its row and keeps the CSV beside the record. */
 export async function exportDataset(walk: Walk, page: Page, row: Locator, name: string, file: string): Promise<void> {
-  const button = row.getByRole("button", { name: `Export ${name} as CSV` });
+  const button = row.getByRole("button", { name: `Export CSV of ${name}` });
   await must(`The row of “${name}” has no export control.`, () => expect(button).toBeVisible());
   const downloading = page.waitForEvent("download", { timeout: 30_000 });
   await button.click();
@@ -226,4 +226,11 @@ export async function buildFromRow(row: Locator, name: string): Promise<string> 
     throw new Finding(`The build of “${name}” failed: the page says “${(await refused.first().innerText()).trim()}”.`);
   }
   return (await link.getAttribute("href")) ?? "";
+}
+
+/** The status step 2 says its link opens, from the step's own words. */
+export function statusTheStepNames(what: string): string | null {
+  const marked = /\bmarked (Published|Validated|Failed validation)\b/.exec(what);
+  if (marked) return marked[1] ?? null;
+  return /\bpublished profile\b/i.test(what) ? "Published" : null;
 }

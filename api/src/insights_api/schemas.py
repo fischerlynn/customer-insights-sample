@@ -270,6 +270,9 @@ class WorkspaceOut(Schema):
     decision_calls_today: int
     # 0 means unlimited.
     decision_daily_limit: int
+    # False when restoring the demo data could need more decision-model calls
+    # than remain today; True when the limit does not apply.
+    restore_affordable: bool
 
 
 class WorkspaceResetIn(Schema):

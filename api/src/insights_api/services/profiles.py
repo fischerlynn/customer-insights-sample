@@ -59,6 +59,7 @@ from insights_api.services.builds import (
     CountingDecisionModel,
     gate_counts,
     narrative_stage,
+    short_error,
     start_build,
 )
 from insights_api.services.datasets import get_dataset_row
@@ -267,6 +268,7 @@ async def build_and_store(
     """
     recorder = await start_build(database, principal, dataset_id, build_id or uuid.uuid4())
     counting = CountingDecisionModel(decision_model)
+    spent = _SpentCalls()
     try:
         return await _run_build(
             database,
@@ -277,11 +279,56 @@ async def build_and_store(
             decision_model=counting,
             params=params or ProfileParams(),
             decision_daily_limit=decision_daily_limit,
+            spent=spent,
         )
     except BaseException as exc:
         with anyio.CancelScope(shield=True):
             await recorder.fail(exc, counting.calls)
+            if not spent.audited and counting.calls > 0:
+                await _audit_failed_build_calls(
+                    database, principal, dataset_id, recorder.build_id, counting.calls, exc
+                )
         raise
+
+
+@dataclasses.dataclass(slots=True)
+class _SpentCalls:
+    """Whether the build's decision calls are already in a ``profile.built`` entry."""
+
+    audited: bool = False
+
+
+async def _audit_failed_build_calls(
+    database: Database,
+    principal: Principal,
+    dataset_id: UUID,
+    build_id: UUID,
+    calls: int,
+    exc: BaseException,
+) -> None:
+    """Count the calls a failed build spent, in the append-only audit log. Never raises.
+
+    The build row also records them, but a workspace reset deletes builds; the
+    audit log is what the daily allowance reads.
+    """
+    tenant_id = principal.tenant_id
+    try:
+        async with database.tenant_session(tenant_id) as session:
+            await audit.append(
+                session,
+                tenant_id=tenant_id,
+                actor=principal.sub,
+                action=decision_budget.FAILED_ACTION,
+                resource=f"build:{build_id}",
+                detail={
+                    "dataset_id": str(dataset_id),
+                    "build_id": str(build_id),
+                    "decision_calls": calls,
+                    "error": short_error(exc),
+                },
+            )
+    except Exception:  # noqa: S110 - the original error is the one worth raising
+        pass
 
 
 async def _run_build(
@@ -294,6 +341,7 @@ async def _run_build(
     decision_model: CountingDecisionModel,
     params: ProfileParams,
     decision_daily_limit: int,
+    spent: _SpentCalls,
 ) -> ProfileDetailOut:
     tenant_id = principal.tenant_id
     recorder.current = "dataset"
@@ -369,6 +417,7 @@ async def _run_build(
             },
         )
         out = _detail(profile, dataset.name, evidence_rows)
+    spent.audited = True
     await recorder.stage(
         "stored",
         f"Profile stored with status {profile.status}.",

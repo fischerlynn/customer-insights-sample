@@ -3,13 +3,14 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { AppRoutes } from "../App";
 import { AppConfigProvider, parseConfig } from "../config";
-import { adminMe, analystMe, auditPage, publishedSummary } from "../test/fixtures";
+import { adminMe, auditPage, publishedSummary } from "../test/fixtures";
 import { makeApi, renderWithProviders } from "../test/render";
 import { GuidePanel } from "./GuidePanel";
 
+// An admin is shown every step; GuidePanel.roles.test.tsx covers what an analyst is shown.
 const api = () =>
   makeApi({
-    me: () => Promise.resolve(analystMe),
+    me: () => Promise.resolve(adminMe),
     listProfiles: () => Promise.resolve({ items: [publishedSummary] }),
   });
 
@@ -70,7 +71,7 @@ describe("GuidePanel", () => {
     expect(tick("export")).not.toBeChecked();
     expect(step("export")).toHaveTextContent("To do");
 
-    await user.click(within(step("export")).getByLabelText(/Done/));
+    await user.click(within(step("export")).getByLabelText(/Mark as done/));
     expect(tick("export")).toBeChecked();
     expect(step("export")).toHaveTextContent("Done");
     first.unmount();

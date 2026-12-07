@@ -6,8 +6,12 @@ because the runtime role may only read them. Everything else goes through the
 same services as the API, with the runtime connection, so seeded datasets
 pass the real privacy gate and pipeline and appear in the audit trail.
 
-- Orchard: one accepted dataset, one profile, published.
+- Orchard: one rejected dataset, one accepted dataset, one profile, published.
 - Harbor: one rejected dataset, one accepted dataset, one profile left validated.
+
+Each tenant's rejected dataset is a file with identifiers that the privacy gate
+refuses, so the demo guide's privacy-gate step holds whichever tenant a visitor
+signs in to.
 
 The two halves can run separately (``--step tenants``, ``--step data``). That
 is for deployments where each database role is a different managed identity
@@ -60,6 +64,7 @@ ORCHARD = DemoTenant(
     name="Orchard Demo Retail",
     dataset_name="Orchard purchase history",
     publish=True,
+    rejected_dataset_name="Orchard export with identifiers",
 )
 HARBOR = DemoTenant(
     id=UUID("22222222-2222-4222-8222-222222222222"),
@@ -82,6 +87,9 @@ class Pipeline:
     database: Database
     provider: NarrativeProvider
     decision_model: DecisionModel
+    # The daily allowance of decision-model calls (0 = unlimited). The operator's
+    # seed job leaves it at 0; the API's restore-demo passes the configured limit.
+    decision_daily_limit: int = 0
 
 
 async def create_tenants(owner: Database, tenants: tuple[DemoTenant, ...]) -> None:
@@ -133,6 +141,7 @@ async def seed_tenant(pipeline: Pipeline, tenant: DemoTenant) -> None:
             dataset_id,
             provider=pipeline.provider,
             decision_model=pipeline.decision_model,
+            decision_daily_limit=pipeline.decision_daily_limit,
         )
         profile_id, status = detail.id, detail.status
         _log.info(

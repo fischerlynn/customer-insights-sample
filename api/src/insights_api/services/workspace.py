@@ -4,6 +4,12 @@ A reset deletes the tenant's builds, profiles (evidence and scored customers
 cascade) and datasets (transactions cascade) in one tenant transaction. The
 audit log is never touched (the runtime role cannot change it anyway), so the
 reset itself is the next entry in an unbroken chain.
+
+Restoring the demo data builds a profile, so it spends decision-model calls
+like any build. Before loading anything it checks that its worst case fits
+today's allowance (``services.decision_budget``) and refuses with 429
+otherwise. If loading fails part-way, whatever it loaded is removed again, so
+the workspace is either fully restored or empty.
 """
 
 from __future__ import annotations
@@ -11,14 +17,16 @@ from __future__ import annotations
 from dataclasses import dataclass
 from uuid import UUID
 
+import anyio
 from sqlalchemy import Select, delete, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from insights_api.auth import Principal
-from insights_api.contracts import DecisionModel, NarrativeProvider
+from insights_api.contracts import DecisionModel, NarrativeProvider, Tier
 from insights_api.db import Database
 from insights_api.errors import AppError, ConflictError, ForbiddenError, NotFoundError
 from insights_api.models import Build, Dataset, Profile, Tenant, Transaction
+from insights_api.narrative.validator import MAX_CLAIMS
 from insights_api.schemas import (
     WorkspaceCountsOut,
     WorkspaceDeletedOut,
@@ -27,12 +35,18 @@ from insights_api.schemas import (
     WorkspaceRestoreOut,
 )
 from insights_api.seed import Pipeline, find_demo_tenant, load_demo_data
-from insights_api.services import audit
+from insights_api.services import audit, decision_budget
+from insights_api.services.builds import short_error
 from insights_api.services.decision_budget import decision_calls_today
 from insights_api.services.tenants import get_tenant
 
 RESET_ACTION = "workspace.reset"
 RESTORED_ACTION = "workspace.restored"
+RESTORE_REFUSED_ACTION = "workspace.restore_refused"
+RESTORE_ROLLED_BACK_ACTION = "workspace.restore_rolled_back"
+
+# A restore builds one profile for the caller's demo tenant (seed.seed_tenant).
+RESTORE_BUILDS = 1
 
 
 class ConfirmationMismatchError(AppError):
@@ -80,11 +94,27 @@ def _is_demo(tenant: Tenant) -> bool:
     return demo is not None and demo.slug == tenant.slug
 
 
+def restore_worst_case_calls(decision_model: DecisionModel) -> int:
+    """The most decision-model calls a restore could spend; none for a non-decision model."""
+    return RESTORE_BUILDS * MAX_CLAIMS if decision_model.tier is Tier.DECISION else 0
+
+
 async def get_workspace(
-    session: AsyncSession, tenant_id: UUID, *, decision_daily_limit: int
+    session: AsyncSession,
+    tenant_id: UUID,
+    *,
+    decision_daily_limit: int,
+    decision_model: DecisionModel,
 ) -> WorkspaceOut:
     tenant = await _tenant(session, tenant_id)
     counts = await _counts(session, tenant_id)
+    restore_check = await decision_budget.check_allowance(
+        session,
+        tenant_id,
+        needed=restore_worst_case_calls(decision_model),
+        limit=decision_daily_limit,
+        subject="restore",
+    )
     return WorkspaceOut(
         slug=tenant.slug,
         name=tenant.name,
@@ -94,6 +124,7 @@ async def get_workspace(
         ),
         decision_calls_today=await decision_calls_today(session, tenant_id),
         decision_daily_limit=decision_daily_limit,
+        restore_affordable=restore_check.allowed,
     )
 
 
@@ -106,6 +137,20 @@ async def _delete(
     return len(result.all())
 
 
+async def _delete_all(session: AsyncSession, tenant_id: UUID) -> WorkspaceDeletedOut:
+    transactions = await _count(
+        session,
+        select(func.count()).select_from(Transaction).where(Transaction.tenant_id == tenant_id),
+    )
+    # Builds and profiles reference datasets, so they go first.
+    builds = await _delete(session, Build, tenant_id)
+    profiles = await _delete(session, Profile, tenant_id)
+    datasets = await _delete(session, Dataset, tenant_id)
+    return WorkspaceDeletedOut(
+        datasets=datasets, transactions=transactions, profiles=profiles, builds=builds
+    )
+
+
 async def reset(database: Database, principal: Principal, confirm: str) -> WorkspaceResetOut:
     """Delete the tenant's working data in one transaction and audit the counts."""
     tenant_id = principal.tenant_id
@@ -115,17 +160,7 @@ async def reset(database: Database, principal: Principal, confirm: str) -> Works
             raise ConfirmationMismatchError(
                 "Type the workspace name exactly as shown to confirm the reset."
             )
-        transactions = await _count(
-            session,
-            select(func.count()).select_from(Transaction).where(Transaction.tenant_id == tenant_id),
-        )
-        # Builds and profiles reference datasets, so they go first.
-        builds = await _delete(session, Build, tenant_id)
-        profiles = await _delete(session, Profile, tenant_id)
-        datasets = await _delete(session, Dataset, tenant_id)
-        deleted = WorkspaceDeletedOut(
-            datasets=datasets, transactions=transactions, profiles=profiles, builds=builds
-        )
+        deleted = await _delete_all(session, tenant_id)
         await audit.append(
             session,
             tenant_id=tenant_id,
@@ -143,8 +178,13 @@ async def restore_demo(
     *,
     provider: NarrativeProvider,
     decision_model: DecisionModel,
+    decision_daily_limit: int,
 ) -> WorkspaceRestoreOut:
-    """Re-seed an empty demo workspace through the seed job's own code path."""
+    """Re-seed an empty demo workspace through the seed job's own code path.
+
+    Refused (429, audited) before anything is loaded when the restore's worst
+    case does not fit today's decision-model allowance.
+    """
     tenant_id = principal.tenant_id
     async with database.tenant_session(tenant_id) as session:
         tenant = await _tenant(session, tenant_id)
@@ -153,9 +193,38 @@ async def restore_demo(
             raise NotFoundError("not a demo workspace")
         if not (await _counts(session, tenant_id)).empty:
             raise ConflictError("Reset the workspace before restoring the demo data.")
+        check = await decision_budget.check_allowance(
+            session,
+            tenant_id,
+            needed=restore_worst_case_calls(decision_model),
+            limit=decision_daily_limit,
+            subject="restore",
+        )
+        if not check.allowed:
+            await audit.append(
+                session,
+                tenant_id=tenant_id,
+                actor=principal.sub,
+                action=RESTORE_REFUSED_ACTION,
+                resource=f"tenant:{tenant_id}",
+                detail=check.detail(),
+            )
+    # Raised outside the transaction, so the refusal's audit entry is kept.
+    if not check.allowed:
+        raise check.refusal()
 
-    pipeline = Pipeline(database=database, provider=provider, decision_model=decision_model)
-    await load_demo_data(pipeline, (demo,))
+    pipeline = Pipeline(
+        database=database,
+        provider=provider,
+        decision_model=decision_model,
+        decision_daily_limit=decision_daily_limit,
+    )
+    try:
+        await load_demo_data(pipeline, (demo,))
+    except BaseException as exc:
+        with anyio.CancelScope(shield=True):
+            await _roll_back_restore(database, principal, exc)
+        raise
 
     async with database.tenant_session(tenant_id) as session:
         counts = await _counts(session, tenant_id)
@@ -169,3 +238,21 @@ async def restore_demo(
             detail=restored.model_dump(),
         )
     return restored
+
+
+async def _roll_back_restore(database: Database, principal: Principal, exc: BaseException) -> None:
+    """Remove what a failed restore loaded, so the workspace is left empty. Never raises."""
+    tenant_id = principal.tenant_id
+    try:
+        async with database.tenant_session(tenant_id) as session:
+            deleted = await _delete_all(session, tenant_id)
+            await audit.append(
+                session,
+                tenant_id=tenant_id,
+                actor=principal.sub,
+                action=RESTORE_ROLLED_BACK_ACTION,
+                resource=f"tenant:{tenant_id}",
+                detail={"deleted": deleted.model_dump(), "error": short_error(exc)},
+            )
+    except Exception:  # noqa: S110 - the original error is the one worth raising
+        pass

@@ -20,14 +20,15 @@ export function DatasetExportLink({ dataset }: DatasetExportLinkProps) {
       <button
         type="button"
         className="button button--quiet"
-        aria-label={`Export ${dataset.name} as CSV`}
         aria-describedby={download.isError ? errorId : undefined}
         disabled={download.isPending}
         onClick={() => {
           download.mutate(dataset.id, { onSuccess: saveFile });
         }}
       >
-        {download.isPending ? "Exporting…" : "Export CSV"}
+        {/* The visible text starts the accessible name, so speech users can say what they see. */}
+        {download.isPending ? "Exporting…" : "Export CSV"}{" "}
+        <span className="visually-hidden">of {dataset.name}</span>
       </button>
       <p className="cell-sub" role="status">
         {download.isSuccess ? `Downloaded ${download.data.filename}` : ""}

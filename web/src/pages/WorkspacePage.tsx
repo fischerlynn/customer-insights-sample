@@ -66,16 +66,23 @@ function ResetForm({
 }) {
   const reset = useResetWorkspace();
   const [confirm, setConfirm] = useState("");
+  const [acceptNoRestore, setAcceptNoRestore] = useState(false);
   const inputId = useId();
   const hintId = useId();
+  const warningId = useId();
   const matches = confirm === workspace.slug;
+  // Resetting a demo workspace when a restore no longer fits today's allowance
+  // leaves it empty until 00:00 UTC, so that needs its own confirmation.
+  const restoreBlocked = workspace.is_demo && !workspace.restore_affordable;
+  const confirmed = matches && (!restoreBlocked || acceptNoRestore);
 
   const submit = (event: SubmitEvent<HTMLFormElement>) => {
     event.preventDefault();
-    if (!matches) return;
+    if (!confirmed) return;
     reset.mutate(confirm, {
       onSuccess: (result) => {
         setConfirm("");
+        setAcceptNoRestore(false);
         onOutcome({ kind: "reset", result });
       },
       onError: (error) => {
@@ -112,7 +119,27 @@ function ResetForm({
             {matches ? "Confirmation matches." : "The reset button stays disabled until the name matches exactly."}
           </p>
         </div>
-        <button type="submit" className="button button--primary" disabled={!matches || reset.isPending}>
+        {restoreBlocked ? (
+          <div className="notice notice--warn" role="note" data-testid="restore-unaffordable">
+            <p id={warningId}>
+              Today&rsquo;s decision-model allowance does not cover restoring the demo data. If you reset now, the demo
+              data could not be restored until 00:00 UTC and the workspace stays empty until then.
+            </p>
+            <label>
+              <input
+                type="checkbox"
+                name="accept-no-restore"
+                aria-describedby={warningId}
+                checked={acceptNoRestore}
+                onChange={(event) => {
+                  setAcceptNoRestore(event.currentTarget.checked);
+                }}
+              />{" "}
+              I understand the demo data cannot be restored until 00:00 UTC
+            </label>
+          </div>
+        ) : null}
+        <button type="submit" className="button button--primary" disabled={!confirmed || reset.isPending}>
           {reset.isPending ? "Resetting…" : "Reset workspace"}
         </button>
       </form>
@@ -132,9 +159,11 @@ function RestorePanel({
   const hintId = useId();
   const hint = !workspace.is_demo
     ? "This is not a demo workspace, so there is no demo data to restore."
-    : empty
-      ? "Loads the demo datasets and profile again through the same steps as the seed job."
-      : "Reset the workspace first: demo data can only be restored into an empty workspace.";
+    : !workspace.restore_affordable
+      ? "Today’s decision-model allowance does not cover restoring the demo data. It can be restored after 00:00 UTC, when the allowance resets."
+      : empty
+        ? "Loads the demo datasets and profile again through the same steps as the seed job."
+        : "Reset the workspace first: demo data can only be restored into an empty workspace.";
   return (
     <section className="panel" aria-labelledby="restore-heading">
       <header className="panel__head">
@@ -147,7 +176,7 @@ function RestorePanel({
         type="button"
         className="button"
         aria-describedby={hintId}
-        disabled={!workspace.is_demo || !empty || restore.isPending}
+        disabled={!workspace.is_demo || !empty || !workspace.restore_affordable || restore.isPending}
         onClick={() => {
           restore.mutate(undefined, {
             onSuccess: (result) => {

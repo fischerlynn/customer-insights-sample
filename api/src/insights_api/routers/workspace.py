@@ -24,6 +24,7 @@ async def get_workspace(principal: CurrentPrincipal, state: State) -> WorkspaceO
             session,
             principal.tenant_id,
             decision_daily_limit=state.settings.decision_daily_call_limit,
+            decision_model=state.decision_model,
         )
 
 
@@ -41,4 +42,5 @@ async def restore_demo(principal: AdminPrincipal, state: State) -> WorkspaceRest
         principal,
         provider=state.narrative_provider,
         decision_model=state.decision_model,
+        decision_daily_limit=state.settings.decision_daily_call_limit,
     )

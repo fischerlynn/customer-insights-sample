@@ -1,7 +1,7 @@
 import { execFileSync } from "node:child_process";
 import { expect, test, type Page } from "@playwright/test";
 import type { DemoUser } from "../e2e/helpers";
-import { demoPassword, isAdmin, PROFILE_API_PATH, PROFILE_PATH, signIn, TENANT } from "./app";
+import { demoPassword, isAdmin, PROFILE_API_PATH, PROFILE_PATH, signIn, statusTheStepNames, TENANT } from "./app";
 import { Finding, NotApplicable, STRICT, Walk, type StepControl } from "./recorder";
 
 // The browsers part in Firefox: the demo guide walked as orchard-admin, recording into
@@ -113,7 +113,7 @@ const stepItem = (id: string): string => `[data-testid="guide-step-${id}"]`;
 async function ticksItself(page: Page, id: string): Promise<void> {
   await require(
     page,
-    "The step says it ticks itself, but its Done box stayed empty.",
+    "The step says it ticks itself, but its Mark as done box stayed empty.",
     (selector) => document.querySelector<HTMLInputElement>(`${selector} input[type="checkbox"]`)?.checked === true,
     stepItem(id),
   );
@@ -209,8 +209,16 @@ const FOLLOW: Record<string, (page: Page, control: StepControl) => Promise<void>
       ).length,
     }));
     await ticksItself(page, "summary");
-    if (read.status !== "Published") {
-      control.note(`The step says to open the published profile, but the profile it opens is marked “${read.status}”.`);
+    const said = statusTheStepNames(
+      await page.evaluate(
+        (selector) => (document.querySelector(`${selector} .guide-step__what`)?.textContent ?? "").trim(),
+        stepItem("summary"),
+      ),
+    );
+    if (said === null) {
+      control.note("The step does not say which profile its link opens.");
+    } else if (read.status !== said) {
+      control.note(`The step says it opens the profile marked “${said}”, but the profile it opens is marked “${read.status}”.`);
     }
     if (read.sentences === 0) throw new Finding("The written summary has no sentences to read.");
     if (read.uncited > 0) {
@@ -265,12 +273,7 @@ const FOLLOW: Record<string, (page: Page, control: StepControl) => Promise<void>
       };
     });
     if (!rejected) {
-      if (TENANT[ACCOUNT] !== TENANT["harbor-admin"]) {
-        throw new Finding(
-          `The step shows a rejected upload in the Harbor tenant, but this account belongs to ${TENANT[ACCOUNT]}, where none is listed, and the step does not say to switch accounts.`,
-        );
-      }
-      throw new Finding("No rejected upload is listed, though the step says the upload with identifiers is.");
+      throw new Finding(`The step says each demo tenant lists a rejected upload with identifiers, but none is listed in ${TENANT[ACCOUNT]}.`);
     }
     if (rejected.pill !== "Rejected") throw new Finding("The rejected upload is not marked Rejected.");
     if (rejected.reasons === 0) throw new Finding("The rejected upload does not list the reasons it was rejected.");
@@ -284,7 +287,7 @@ const FOLLOW: Record<string, (page: Page, control: StepControl) => Promise<void>
       "The Datasets section lists no accepted dataset with an export control.",
       () =>
         Array.from(document.querySelectorAll('[data-testid="dataset-accepted"] button')).some((button) =>
-          /^Export .* as CSV$/.test(button.getAttribute("aria-label") ?? ""),
+          /^Export CSV of .+$/.test(button.textContent.trim()),
         ),
       "",
     );
@@ -459,6 +462,8 @@ test(`${ACCOUNT} follows the demo guide`, async ({ page, context }) => {
   }
   await pause(page, 500);
 
+  // The panel lists the steps for the account's role once the account has loaded, as the top bar shows.
+  await until(page, () => document.querySelector('[data-testid="tenant-name"]') !== null, "");
   await until(page, () => document.querySelectorAll("ol.guide__steps > li").length > 0, "");
   const ids = await page.evaluate(() =>
     Array.from(document.querySelectorAll("ol.guide__steps > li")).map((item) =>

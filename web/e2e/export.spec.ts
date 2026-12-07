@@ -15,7 +15,7 @@ test.describe("dataset export", () => {
     expect(expectedRows).toBeGreaterThan(0);
 
     const downloading = page.waitForEvent("download");
-    await row.getByRole("button", { name: `Export ${DATASET} as CSV` }).click();
+    await row.getByRole("button", { name: `Export CSV of ${DATASET}` }).click();
     const download = await downloading;
     expect(download.suggestedFilename()).toBe("Orchard-purchase-history.csv");
     await expect(row.getByRole("status")).toHaveText("Downloaded Orchard-purchase-history.csv");
@@ -30,6 +30,6 @@ test.describe("dataset export", () => {
     await signInAs(page, "orchard-analyst");
     const row = page.getByTestId("dataset-accepted").filter({ hasText: DATASET }).first();
     await expect(row).toBeVisible();
-    await expect(page.getByRole("button", { name: /^Export .* as CSV$/ })).toHaveCount(0);
+    await expect(page.getByRole("button", { name: /^Export CSV of .+$/ })).toHaveCount(0);
   });
 });
