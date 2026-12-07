@@ -282,6 +282,15 @@ button.primary{justify-content:center;background:#1c1917;color:#fff;margin-top:.
 # One stylesheet serves both modes, so there is still a single hash.
 _STYLE_HASH = base64.b64encode(hashlib.sha256(_STYLE.encode()).digest()).decode()
 
+# The pages' icon, served by the issuer itself so the policy only needs img-src 'self'.
+_FAVICON_PATH = "/favicon.svg"
+_FAVICON_SVG = (
+    '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16">'
+    '<rect width="16" height="16" rx="3" fill="#1f4e79"/>'
+    '<circle cx="8" cy="6" r="2.5" fill="#fff"/>'
+    '<path d="M3.5 13.5a4.5 4.5 0 0 1 9 0z" fill="#fff"/></svg>'
+)
+
 _OPEN_BANNER = (
     '<div class="banner" role="alert" data-testid="dev-issuer-banner">'
     "Development issuer: anyone can sign in as anyone. Do not deploy.</div>"
@@ -306,13 +315,14 @@ def _page(
     document = (
         '<!doctype html><html lang="en"><head><meta charset="utf-8">'
         '<meta name="viewport" content="width=device-width,initial-scale=1">'
+        f'<link rel="icon" type="image/svg+xml" href="{_FAVICON_PATH}">'
         f"<title>{html.escape(title)}</title><style>{_STYLE}</style></head><body>"
         f"{banner}<main>{body}</main></body></html>"
     )
     # form-action must also cover the redirect that follows the POST, because
     # browsers apply it to the whole redirect chain.
     csp = (
-        f"default-src 'none'; style-src 'sha256-{_STYLE_HASH}'; "
+        f"default-src 'none'; img-src 'self'; style-src 'sha256-{_STYLE_HASH}'; "
         f"form-action 'self' {form_targets}; frame-ancestors 'none'; base-uri 'none'"
     ).replace("  ", " ")
     return HTMLResponse(
@@ -678,6 +688,17 @@ def create_app(
                 "roles",
             ],
         }
+
+    @app.get(_FAVICON_PATH, include_in_schema=False)
+    async def favicon() -> Response:
+        return Response(
+            _FAVICON_SVG,
+            media_type="image/svg+xml",
+            headers={
+                "Cache-Control": "public, max-age=86400",
+                "X-Content-Type-Options": "nosniff",
+            },
+        )
 
     @app.get("/.well-known/jwks.json")
     async def jwks() -> dict[str, Any]:

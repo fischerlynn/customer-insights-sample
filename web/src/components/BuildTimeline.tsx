@@ -135,7 +135,14 @@ export function BuildTimeline({ buildId }: BuildTimelineProps) {
       {build.isPending ? (
         <Loading label="Loading the build record…" />
       ) : build.isError ? (
-        <ErrorView error={build.error} context="The build record could not be loaded" />
+        <ErrorView
+          error={build.error}
+          context="The build record could not be loaded"
+          subject="build record"
+          onRetry={() => {
+            void build.refetch();
+          }}
+        />
       ) : (
         <>
           <p className="section__lede">

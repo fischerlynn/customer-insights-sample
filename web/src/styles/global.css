@@ -1441,6 +1441,14 @@ code {
   color: var(--ink-2);
 }
 
+.state__actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-3);
+  margin-top: var(--space-3);
+}
+
 .state__fields {
   margin: var(--space-2) 0 0;
   padding-left: var(--space-5);

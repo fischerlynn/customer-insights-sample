@@ -69,7 +69,13 @@ function DatasetsSection({ isAdmin }: { isAdmin: boolean }) {
       {datasets.isPending ? (
         <Loading label="Loading datasets…" />
       ) : datasets.isError ? (
-        <ErrorView error={datasets.error} context="Datasets could not be loaded" />
+        <ErrorView
+          error={datasets.error}
+          context="Datasets could not be loaded"
+          onRetry={() => {
+            void datasets.refetch();
+          }}
+        />
       ) : datasets.data.items.length === 0 ? (
         <Empty title="No datasets yet">
           {isAdmin ? <p>Upload a CSV above to get started.</p> : <p>An admin of your workspace needs to upload one.</p>}
@@ -149,7 +155,13 @@ function ProfilesSection() {
       {profiles.isPending ? (
         <Loading label="Loading profiles…" />
       ) : profiles.isError ? (
-        <ErrorView error={profiles.error} context="Profiles could not be loaded" />
+        <ErrorView
+          error={profiles.error}
+          context="Profiles could not be loaded"
+          onRetry={() => {
+            void profiles.refetch();
+          }}
+        />
       ) : profiles.data.items.length === 0 ? (
         <Empty title="No profiles yet">
           <p>Build one from an accepted dataset above.</p>

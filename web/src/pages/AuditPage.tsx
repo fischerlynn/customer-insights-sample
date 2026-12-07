@@ -56,7 +56,13 @@ export function AuditPage() {
         {audit.isPending ? (
           <Loading label="Loading audit entries…" />
         ) : audit.isError ? (
-          <ErrorView error={audit.error} context="The audit log could not be loaded" />
+          <ErrorView
+            error={audit.error}
+            context="The audit log could not be loaded"
+            onRetry={() => {
+              void audit.refetch();
+            }}
+          />
         ) : audit.data.items.length === 0 ? (
           <Empty title="No audit entries yet" />
         ) : (

@@ -8,6 +8,7 @@ import {
   type WorkspaceResetResult,
   type WorkspaceRestoreResult,
 } from "../api/workspace";
+import { describeProblem } from "../components/problem";
 import { ErrorView, Loading } from "../components/States";
 import { formatCount } from "../format";
 
@@ -19,12 +20,10 @@ type Outcome =
 const plural = (count: number, one: string, many: string) => `${formatCount(count)} ${count === 1 ? one : many}`;
 
 function describeError(error: unknown): string {
-  if (error instanceof ApiError) {
-    const parts = [error.detail ?? error.title];
-    if (error.requestId) parts.push(`Request ID ${error.requestId}.`);
-    return parts.join(" ");
-  }
-  return error instanceof Error ? error.message : "Something went wrong.";
+  const problem = describeProblem(error, "workspace");
+  const parts = [problem.what, problem.detail, problem.next];
+  if (error instanceof ApiError && error.requestId) parts.push(`Request ID ${error.requestId}.`);
+  return parts.filter((part): part is string => part !== null).join(" ");
 }
 
 function describe(outcome: Outcome): string {
@@ -208,7 +207,13 @@ export function WorkspacePage() {
       {workspace.isPending ? (
         <Loading label="Loading the workspace…" />
       ) : workspace.isError ? (
-        <ErrorView error={workspace.error} context="The workspace could not be loaded" />
+        <ErrorView
+          error={workspace.error}
+          context="The workspace could not be loaded"
+          onRetry={() => {
+            void workspace.refetch();
+          }}
+        />
       ) : (
         <>
           <section className="section" aria-labelledby="contents-heading">
