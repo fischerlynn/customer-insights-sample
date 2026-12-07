@@ -595,11 +595,23 @@ Not verified for this version:
   keyboard pass; no screen reader was used and no person with a disability tested it.
 - **Real language-model summaries.** No real language model wrote a summary in these runs;
   the offline stand-in did, and decisions were the deterministic model's.
-- **Anything else not in the table above** was not re-run for this version, including the
-  issuer tests, the migration round trip, the Bicep build, the GitHub Actions run and Jev
-  as the decision provider.
-- **The hosted demo.** It has not been redeployed with this version. The section below
-  describes the earlier commit `9da6a8b`; none of the results above were measured on it.
+- **Anything else not in the table above** was not re-run locally for this version. The
+  GitHub Actions run on `3bfad06`, which includes the issuer tests and the Bicep build, passed.
+
+Deployed to the hosted demo as `3bfad06` (2026-12-07), with new demo passwords and the
+database emptied (audit log included) and re-seeded. Jev was the decision model and the
+offline stand-in wrote the summaries:
+
+| What | Result |
+|---|---|
+| Deployment, migration job (`downgrade base`, `upgrade head`, demo tenants) and seed job | Succeeded |
+| Sign-in (Chromium) | All four new passwords accepted; all four old ones refused |
+| Walkthrough parts `guide` and `try`, two full runs in Chromium | 39 steps each (32 and 7), with no findings and no console errors |
+| Results check on what each run displayed | No differences: 1,078 values compared with none unchecked, then 1,081 with one unchecked |
+| Jev rejecting a summary | Happened in the second run, and was the unchecked value. On the shuffled-history profile, which failed its holdout as intended, Jev scored "the profile picked out high-value customers at 1.1 times the base rate" 0.49 against the 0.70 threshold, so the template was shown. In the first run the same summary was accepted |
+
+Not repeated on the hosted demo for `3bfad06`: the Playwright end-to-end suite, the other
+walkthrough parts, and any browser but Chromium.
 
 Deployed to the hosted demo for the earlier commit `9da6a8b` (2026-12-05), from the Bicep
 in `infra/` with the demonstration sign-in service in password mode. The deployment set the
