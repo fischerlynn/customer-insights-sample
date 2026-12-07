@@ -584,7 +584,7 @@ model and the offline summary stand-in, so no paid model call was made:
 | Web unit tests (`vitest`), in the same run as lint, type checks and the production build | 98 passed; lint, type checks and build without errors |
 | End to end: Playwright browser tests, from a fresh clone | 25 passed |
 | Walkthrough, all five parts | 173 steps recorded, with no findings, no console errors and no failed requests: `guide` 32 (all four accounts), `try` 7 (the sample files), `look` 107 (four widths, light and dark, and keyboard), `faults` 9, and `browsers` 18 (the guide as `orchard-admin` in Firefox and WebKit) |
-| Results check against the exported data | 1,174 displayed numbers matched an independent recalculation. 78 displayed values, mostly the model-versus-rule comparison, have no independent counterpart in the export and were not checked |
+| Results check against the exported data | All 1,078 displayed values from the `guide` and `try` parts matched an independent recalculation, including the model-versus-rule comparison, whose logistic regression the check fits itself |
 
 Not verified for this version:
 
