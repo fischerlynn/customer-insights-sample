@@ -537,8 +537,8 @@ docker run --rm -e PYTHONDONTWRITEBYTECODE=1 -v "$PWD:/repo:ro" -w /repo python:
 
 The first prints one `MATCH`, `DIFFER` or `UNCHECKED` line per displayed value, then
 `RESULTS-MATCH` (exit 0) or `RESULTS-DIFFER` (exit 1); it exits 2 when no displayed profile
-has an export. `UNCHECKED` marks a value with no independent counterpart in the export,
-mostly the model-versus-rule comparison. The second runs the check's own tests.
+has an export. `UNCHECKED` marks a value it has no independent counterpart for. The
+second runs the check's own tests.
 
 ## How to check the claims yourself
 
