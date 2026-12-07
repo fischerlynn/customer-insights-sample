@@ -289,8 +289,12 @@ There are now two ways, from least to most destructive:
    tenant's datasets, profiles and builds are deleted and re-seeded; its audit log is kept
    and records both actions, and the day's decision-call count is unchanged. No Azure access
    is needed. With `decisionProvider = 'jev'`, the restore makes decision calls; they are
-   recorded and count towards the day's total, but the restore itself is not refused by the
-   allowance.
+   recorded and count towards the day's total. In the code after `9da6a8b` (not yet
+   deployed), a restore is also refused with 429 before loading anything when its worst
+   case does not fit what is left of the day's allowance, and the **Workspace** page warns
+   before a reset that could not then be restored until 00:00 UTC; see
+   [Restoring the demo data](../README.md#restoring-the-demo-data). At `9da6a8b` the
+   restore itself is not refused by the allowance.
 2. **Every tenant, from the jobs** (as in step 8 above). Run the migration job once with
    its arguments overridden for that execution only: downgrade to base, upgrade to head,
    then create the demo tenants. Then start the seed job and restart the API revision. This
