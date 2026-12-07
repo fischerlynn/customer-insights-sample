@@ -1544,7 +1544,8 @@ code {
 }
 
 .guide__intro,
-.guide__caveat {
+.guide__caveat,
+.guide__role-note {
   margin-bottom: var(--space-3);
 }
 

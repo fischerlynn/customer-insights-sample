@@ -1,9 +1,10 @@
 """The per-tenant daily allowance of decision-model calls.
 
 Usage is read from the audit log, not from builds or profiles: each
-``profile.built`` entry records ``detail.decision_calls``, and the log is
-append-only, so resetting a workspace cannot clear the day's count. A day is a
-UTC calendar day.
+``profile.built`` entry records ``detail.decision_calls``, and so does each
+``profile.build_failed`` entry (a build that spent calls and then failed). The
+log is append-only, so resetting a workspace cannot clear the day's count. A
+day is a UTC calendar day.
 """
 
 from __future__ import annotations
@@ -24,7 +25,9 @@ from insights_api.models import AuditEntry
 from insights_api.narrative.validator import MAX_CLAIMS
 
 BUILT_ACTION = "profile.built"
+FAILED_ACTION = "profile.build_failed"
 REFUSED_ACTION = "profile.build_refused"
+COUNTED_ACTIONS = (BUILT_ACTION, FAILED_ACTION)
 
 
 class DecisionAllowanceExceeded(AppError):
@@ -42,6 +45,7 @@ class AllowanceCheck:
     limit: int
     remaining: int | None
     resets_at: datetime
+    subject: str = "build"
 
     @property
     def allowed(self) -> bool:
@@ -63,8 +67,8 @@ class AllowanceCheck:
 
     def message(self) -> str:
         return (
-            f"Daily decision-model limit reached: this build could need up to {self.needed} "
-            f"calls, but only {self.remaining} of {self.limit} remain today "
+            f"Daily decision-model limit reached: this {self.subject} could need up to "
+            f"{self.needed} calls, but only {self.remaining} of {self.limit} remain today "
             f"({self.used} used). The allowance resets at 00:00 UTC."
         )
 
@@ -79,14 +83,14 @@ def utc_day_bounds(now: datetime | None = None) -> tuple[datetime, datetime]:
 async def decision_calls_today(
     session: AsyncSession, tenant_id: UUID, *, now: datetime | None = None
 ) -> int:
-    """Sum of ``detail.decision_calls`` over the tenant's ``profile.built`` entries today (UTC)."""
+    """Sum of ``detail.decision_calls`` over the tenant's counted audit entries today (UTC)."""
     start, end = utc_day_bounds(now)
     calls = func.jsonb_extract_path(AuditEntry.detail, "decision_calls")
     calls_text = func.jsonb_extract_path_text(AuditEntry.detail, "decision_calls")
     total = await session.scalar(
         select(func.coalesce(func.sum(cast(calls_text, Numeric)), 0)).where(
             AuditEntry.tenant_id == tenant_id,
-            AuditEntry.action == BUILT_ACTION,
+            AuditEntry.action.in_(COUNTED_ACTIONS),
             AuditEntry.at >= start,
             AuditEntry.at < end,
             func.jsonb_typeof(calls) == "number",
@@ -123,6 +127,7 @@ async def check_allowance(
     needed: int,
     limit: int,
     now: datetime | None = None,
+    subject: str = "build",
 ) -> AllowanceCheck:
     """Whether ``needed`` more calls fit in today's allowance (``limit`` 0 means unlimited)."""
     _, resets_at = utc_day_bounds(now)
@@ -133,4 +138,5 @@ async def check_allowance(
         limit=limit,
         remaining=remaining_from(used, limit),
         resets_at=resets_at,
+        subject=subject,
     )
