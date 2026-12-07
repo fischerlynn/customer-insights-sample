@@ -1,5 +1,5 @@
 import type { Promising } from "../api/types";
-import { formatCount, formatNumber, formatPoints, formatShare } from "../format";
+import { formatCount, formatNumber, formatShare, formatWholePercent } from "../format";
 import { CiteButton } from "./CiteButton";
 import type { EvidenceIndex } from "./evidence";
 import { TierBadge } from "./TierBadge";
@@ -10,12 +10,27 @@ interface PromisingCardProps {
   onCite: (evidenceId: string) => void;
 }
 
+/** The model's precision gain as a fraction of the rule's, as the API's rule (model_margin) defines it. */
+function relativeGain(promising: Promising): number {
+  const rule = promising.baseline.precision_at_k;
+  return rule ? (promising.challenger.precision_at_k - rule) / rule : 0;
+}
+
+/** Gain and margin both in percent of the rule's precision, so they compare directly. */
 function verdict(promising: Promising): string {
-  const gain = formatPoints(promising.challenger.precision_at_k - promising.baseline.precision_at_k);
-  const margin = formatPoints(promising.margin_required);
+  const margin = `at least ${formatWholePercent(promising.margin_required)} higher than the rule's`;
+  if (promising.method !== "learned" && promising.challenger.brier === null) {
+    return "The rule is used. No learned model was fitted, so there was nothing to compare it with.";
+  }
+  const gain = relativeGain(promising);
+  const amount = formatWholePercent(Math.abs(gain));
+  const change =
+    amount === formatWholePercent(0)
+      ? "the same as the rule's"
+      : `${amount} ${gain > 0 ? "higher" : "lower"} than the rule's`;
   return promising.method === "learned"
-    ? `The learned model is used. It beat the rule by ${gain}, clearing the required margin of ${margin}.`
-    : `The rule is used. The learned model changed precision by ${gain}, short of the required margin of ${margin}, so it did not earn its place.`;
+    ? `The learned model is used. Its precision was ${change}, clearing the required margin of ${margin}.`
+    : `The rule is used. The learned model's precision was ${change}, short of the required margin of ${margin}, so it did not earn its place.`;
 }
 
 /** Rule versus model for "promising" customers, and which one won. */

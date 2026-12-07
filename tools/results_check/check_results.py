@@ -39,6 +39,9 @@ from recalc import (  # noqa: E402
 
 MATCH, DIFFER, UNCHECKED = "MATCH", "DIFFER", "UNCHECKED"
 SHARE_PLACES, LIFT_PLACES, VALUE_PLACES = 1, 2, 3
+# The median average order (cents) is stored and shown with two decimals by design.
+MEDIAN_PLACES = 2
+MEDIAN_TRAIT = "high_aov"
 TRAIT_NUMBERS = ("share_valuable", "share_all", "lift", "n_valuable", "n_all")
 NUMBER = re.compile(r"(?<![\w.])(\d{1,3}(?:,\d{3})+|\d+)(\.\d+)?(%?)")
 SPACES = re.compile(r"[\s\u00a0\u202f]+")
@@ -108,7 +111,8 @@ class Comparer:
         self.add(UNCHECKED, field, shown, "no counterpart")
 
     def number(self, field: str, shown: object, expected: Fraction | int | None, kind: str) -> None:
-        """kind: count, share (percentage, one decimal), lift (×, two decimals), value (at most three decimals)."""
+        """kind: count, share (percentage, one decimal), lift (×, two decimals), value (at most three decimals),
+        median (at most two decimals)."""
         if expected is None:
             self.unchecked(field, shown)
             return
@@ -120,8 +124,9 @@ class Comparer:
         elif kind == "lift":
             want, text = round_half_up(exact, LIFT_PLACES), f"×{fixed(exact, LIFT_PLACES)}"
         else:
-            want = round_half_up(exact, VALUE_PLACES)
-            text = fixed(exact, VALUE_PLACES).rstrip("0").rstrip(".")
+            places_allowed = MEDIAN_PLACES if kind == "median" else VALUE_PLACES
+            want = round_half_up(exact, places_allowed)
+            text = fixed(exact, places_allowed).rstrip("0").rstrip(".")
         got = parse_number(shown)
         ok = got is not None and got == want and isinstance(shown, str)
         if ok and isinstance(shown, str):
@@ -134,6 +139,8 @@ class Comparer:
                 ok = places == LIFT_PLACES
             elif kind == "value":
                 ok = places <= VALUE_PLACES
+            elif kind == "median":
+                ok = places <= MEDIAN_PLACES
         self.add(MATCH if ok else DIFFER, field, shown, text)
 
     def text(self, field: str, shown: object, expected: str) -> None:
@@ -233,7 +240,7 @@ def evidence_expectations(record: dict[str, Any], result: Result) -> tuple[Expec
             "N valuable": (trait.n_valuable, "count"),
             "Share all": (trait.share_all, "value"),
             "Share valuable": (trait.share_valuable, "value"),
-            "Threshold": (trait.threshold, "value"),
+            "Threshold": (trait.threshold, "median" if trait.key == MEDIAN_TRAIT else "value"),
             "Total customers": (trait.total, "count"),
             "Valuable customers": (trait.valuable, "count"),
         }

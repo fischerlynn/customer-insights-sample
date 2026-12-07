@@ -11,6 +11,7 @@ import numpy as np
 from insights_api.analytics.features import Snapshot, model_matrix, snapshot, window_spend
 from insights_api.analytics.frame import BoolArray, Frame, build_frame, to_day
 from insights_api.analytics.holdout import run_holdout
+from insights_api.analytics.insight import counts_toward_fit
 from insights_api.analytics.promising import (
     PromisingOutcome,
     compare_scorers,
@@ -99,7 +100,7 @@ def _cohort(
             "total_customers": int(snap.known.sum()),
             "valuable_customers": n_valuable,
             "top_share": top_share,
-            "share_of_spend": round(float(snap.spend[valuable].sum()) / total_spend, 4)
+            "share_of_spend": float(snap.spend[valuable].sum()) / total_spend
             if total_spend
             else 0.0,
         }
@@ -155,7 +156,7 @@ def _score_customers(
         top = top_fraction_mask(scores[recent], params.promising_top_fraction)
         flagged[recent[top]] = True
 
-    active = [t for t in traits if not t.suppressed]
+    active = [t for t in traits if counts_toward_fit(t)]
     matches = {t.key: definitions[t.key].test(snap) for t in active}
     customers = []
     for index, ref in enumerate(frame.refs):
@@ -173,7 +174,7 @@ def _score_customers(
                 total_spend_cents=int(snap.spend[index]),
                 first_purchase_at=spans[ref][0],
                 last_purchase_at=spans[ref][1],
-                promising_score=None if math.isnan(score) else round(float(score), 4),
+                promising_score=None if math.isnan(score) else float(score),
                 matched_trait_keys=tuple(t.key for t in active if matches[t.key][index]),
                 features=snap.readable(index),
             )

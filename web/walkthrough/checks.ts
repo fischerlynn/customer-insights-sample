@@ -3,7 +3,11 @@ import type { AxeResult } from "./recorder";
 
 // What the look and faults parts look for on a page, worded for a product owner.
 
-/** Waits two frames, so a change of size or colour scheme has been laid out and painted. */
+/**
+ * Waits two frames, so a change of size or colour scheme has been laid out and painted, then for
+ * any CSS transition it started (colours fade when the scheme changes) to end, at most 2 seconds:
+ * reading colours mid-fade reports contrast no reader sees once the page has settled.
+ */
 export async function settle(page: Page): Promise<void> {
   await page.evaluate(
     () =>
@@ -15,6 +19,13 @@ export async function settle(page: Page): Promise<void> {
         });
       }),
   );
+  await page.evaluate(async () => {
+    const fading = document.getAnimations().filter((animation) => animation instanceof CSSTransition);
+    await Promise.race([
+      Promise.allSettled(fading.map((animation) => animation.finished)),
+      new Promise((resolve) => setTimeout(resolve, 2_000)),
+    ]);
+  });
 }
 
 /** At most `limit` items, then how many more there were. */

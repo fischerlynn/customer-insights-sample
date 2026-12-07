@@ -49,7 +49,7 @@ function DecisionAllowance({ workspace }: { workspace: Workspace }) {
   const used = workspace.decision_calls_today;
   const limit = workspace.decision_daily_limit;
   return (
-    <p data-testid="decision-allowance">
+    <p className="workspace__allowance" data-testid="decision-allowance">
       {limit === 0
         ? `${formatCount(used)} decision-model calls today (no daily limit).`
         : `${formatCount(used)} of ${formatCount(limit)} decision-model calls used today (UTC). Resetting the workspace does not reset this count.`}

@@ -13,6 +13,7 @@ import numpy as np
 
 from insights_api.analytics.features import Snapshot
 from insights_api.analytics.frame import FloatArray
+from insights_api.analytics.insight import counts_toward_fit
 from insights_api.analytics.ranking import high_value_outcome
 from insights_api.analytics.traits import TraitDefinition
 from insights_api.contracts import (
@@ -28,7 +29,7 @@ PROFILE_TRAIT_COUNT = 3  # the profile is the top three non-suppressed traits wi
 
 
 def profile_traits(traits: tuple[TraitResult, ...]) -> tuple[TraitResult, ...]:
-    usable = [t for t in traits if not t.suppressed and t.lift > 1.0]
+    usable = [t for t in traits if counts_toward_fit(t)]
     return tuple(usable[:PROFILE_TRAIT_COUNT])
 
 
@@ -71,12 +72,12 @@ def run_holdout(
         {}
         if suppressed
         else {
-            "lift": round(lift, 3),
+            "lift": lift,
             "threshold": params.holdout_lift_threshold,
             "matched_customers": n_matched,
             "evaluated_customers": len(population),
-            "outcome_rate_matched": round(rate_matched, 4),
-            "outcome_rate_all": round(rate_all, 4),
+            "outcome_rate_matched": rate_matched,
+            "outcome_rate_all": rate_all,
             "high_value_matched": int(outcome[matched].sum()),
             "passed": "yes" if passed else "no",
             "traits_used": ", ".join(t.key for t in chosen),

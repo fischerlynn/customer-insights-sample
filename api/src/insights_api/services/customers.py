@@ -9,6 +9,7 @@ from sqlalchemy import Select, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from insights_api.analytics import customer_insight
+from insights_api.analytics.insight import counts_toward_fit
 from insights_api.auth import Principal
 from insights_api.contracts import CustomerScore, TraitResult
 from insights_api.errors import NotFoundError
@@ -43,7 +44,12 @@ def _escape_like(value: str) -> str:
     return value.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
 
 
-def _summary_fields(row: ProfileCustomer) -> dict[str, Any]:
+def _fit_keys(profile: Profile) -> frozenset[str]:
+    """Keys of the traits a profile-fit count may include (see ``counts_toward_fit``)."""
+    return frozenset(t.key for t in _trait_results(profile.traits) if counts_toward_fit(t))
+
+
+def _summary_fields(row: ProfileCustomer, fit_keys: frozenset[str]) -> dict[str, Any]:
     return {
         "customer_ref": row.customer_ref,
         "segments": row.segments,
@@ -51,7 +57,7 @@ def _summary_fields(row: ProfileCustomer) -> dict[str, Any]:
         "total_spend_cents": row.total_spend_cents,
         "last_purchase_at": row.last_purchase_at,
         "promising_score": row.promising_score,
-        "matched_traits": len(row.matched_trait_keys),
+        "matched_traits": sum(1 for key in row.matched_trait_keys if key in fit_keys),
     }
 
 
@@ -66,7 +72,8 @@ async def list_customers(
     offset: int,
 ) -> CustomerList:
     resolved = await resolve_profile_id(session, tenant_id, profile_id)
-    await get_profile_row(session, tenant_id, resolved)  # 404 if not visible
+    profile, _ = await get_profile_row(session, tenant_id, resolved)  # 404 if not visible
+    fit_keys = _fit_keys(profile)
 
     def filtered(query: Select[Any]) -> Select[Any]:
         query = query.where(
@@ -88,7 +95,7 @@ async def list_customers(
         .offset(offset)
     )
     return CustomerList(
-        items=[CustomerSummaryOut.model_validate(_summary_fields(r)) for r in rows],
+        items=[CustomerSummaryOut.model_validate(_summary_fields(r, fit_keys)) for r in rows],
         total=int(total or 0),
         limit=limit,
         offset=offset,
@@ -160,7 +167,7 @@ async def get_customer(
     )
     return CustomerDetailOut.model_validate(
         {
-            **_summary_fields(row),
+            **_summary_fields(row, _fit_keys(profile)),
             "profile_id": resolved,
             "first_purchase_at": row.first_purchase_at,
             "features": row.features,

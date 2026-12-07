@@ -108,11 +108,22 @@ const STEP_IDS = new Set<string>(STEPS.map((step) => step.id));
 
 interface Progress {
   done: readonly StepId[];
-  collapsed: boolean;
+  /** null until the visitor opens or hides the guide; it then starts as wide screens allow. */
+  collapsed: boolean | null;
 }
 
 const STORAGE_KEY = "profile-workspace.demo-guide.v1";
-const EMPTY: Progress = { done: [], collapsed: false };
+const EMPTY: Progress = { done: [], collapsed: null };
+/** Where the open guide becomes a side column (matches the stylesheet). */
+const WIDE_QUERY = "(min-width: 64rem)";
+
+let startsCollapsed: boolean | null = null;
+
+/** Below 64rem the guide starts collapsed, decided once per visit so resizing never toggles it. */
+function defaultCollapsed(): boolean {
+  startsCollapsed ??= typeof window.matchMedia === "function" ? !window.matchMedia(WIDE_QUERY).matches : false;
+  return startsCollapsed;
+}
 const listeners = new Set<() => void>();
 let cached: { raw: string | null; value: Progress } = { raw: null, value: EMPTY };
 
@@ -127,7 +138,7 @@ function parseProgress(raw: string | null): Progress {
     if (typeof value !== "object" || value === null) return EMPTY;
     const record = value as Record<string, unknown>;
     const done = Array.isArray(record.done) ? record.done.filter(isStepId) : [];
-    return { done, collapsed: record.collapsed === true };
+    return { done, collapsed: typeof record.collapsed === "boolean" ? record.collapsed : null };
   } catch {
     return EMPTY;
   }
@@ -287,7 +298,7 @@ export function GuidePanel() {
 
   const targets: Targets = { profilePath: pickProfile(profiles.data?.items) };
   const doneCount = STEPS.filter((step) => progress.done.includes(step.id)).length;
-  const expanded = !progress.collapsed;
+  const expanded = !(progress.collapsed ?? defaultCollapsed());
 
   return (
     <aside className="guide" aria-labelledby={headingId} data-testid="guide-panel" data-expanded={expanded}>
