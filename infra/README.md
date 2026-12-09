@@ -1,16 +1,19 @@
 # Azure infrastructure (Bicep)
 
-> **Status: deployed as a hosted demo, most recently at commit `9da6a8b`.** On 2026-12-04 these templates were deployed to a
+> **Status: deployed as a hosted demo, most recently at commit `3bfad06` (2026-12-07).** On 2026-12-04 these templates were deployed to a
 > personal subscription (West US 2) with `deployDemoIssuer` and `seedDemoData` on, and the
 > running application was tested through its public address. That one run found and fixed
 > real faults; [What the first deployment found](#what-the-first-deployment-found) lists them,
 > [What the deployment verified](#what-the-deployment-verified) says what now rests on
 > evidence, and [What remains unverified](#what-remains-unverified) says what does not. One
 > run of one small configuration is not a production track record. That run was of the
-> previous version. On 2026-12-05 this version (commit `9da6a8b`, with the
-> [settings added in this version](#settings-added-in-this-version)) was deployed to the same
+> an earlier version. On 2026-12-05 commit `9da6a8b`, with the
+> [settings added in that version](#settings-added-in-this-version), was deployed to the same
 > demo, its data reset and re-seeded, and the browser suite passed there; see
-> [This version (`9da6a8b`)](#this-version-9da6a8b).
+> [This version (`9da6a8b`)](#this-version-9da6a8b). On 2026-12-07 commit `3bfad06` was
+> deployed the same way, with no template or migration changes; the main README's
+> [What was and was not verified](../README.md#what-was-and-was-not-verified) says what was
+> run there. Below, "this version" means `9da6a8b`.
 
 This folder describes how the sample runs on Azure Container Apps with managed identities
 and Azure Database for PostgreSQL flexible server. By default a deployment points at a real
@@ -289,12 +292,11 @@ There are now two ways, from least to most destructive:
    tenant's datasets, profiles and builds are deleted and re-seeded; its audit log is kept
    and records both actions, and the day's decision-call count is unchanged. No Azure access
    is needed. With `decisionProvider = 'jev'`, the restore makes decision calls; they are
-   recorded and count towards the day's total. In the code after `9da6a8b` (not yet
-   deployed), a restore is also refused with 429 before loading anything when its worst
-   case does not fit what is left of the day's allowance, and the **Workspace** page warns
+   recorded and count towards the day's total. Since `3bfad06`, a
+   restore is also refused with 429 before loading anything when its worst case does not fit
+   what is left of the day's allowance, and the **Workspace** page warns
    before a reset that could not then be restored until 00:00 UTC; see
-   [Restoring the demo data](../README.md#restoring-the-demo-data). At `9da6a8b` the
-   restore itself is not refused by the allowance.
+   [Restoring the demo data](../README.md#restoring-the-demo-data).
 2. **Every tenant, from the jobs** (as in step 8 above). Run the migration job once with
    its arguments overridden for that execution only: downgrade to base, upgrade to head,
    then create the demo tenants. Then start the seed job and restart the API revision. This
